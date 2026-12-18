@@ -48,7 +48,7 @@ internal fun ColumnScope.GeneralPage(viewModel: ReaderSettingsViewModel) {
     val flashColor by flashColorPref.collectAsState()
 
     SettingsChipRow(MR.strings.pref_reader_theme) {
-        themes.forEach { (labelRes, value) ->
+        themes.map { (labelRes, value) ->
             FilterChip(
                 selected = readerTheme == value,
                 onClick = { viewModel.preferences.readerTheme.set(value) },
@@ -156,7 +156,7 @@ internal fun ColumnScope.GeneralPage(viewModel: ReaderSettingsViewModel) {
             pillColor = MaterialTheme.colorScheme.surfaceContainerHighest,
         )
         SettingsChipRow(MR.strings.pref_flash_with) {
-            flashColors.forEach { (labelRes, value) ->
+            flashColors.map { (labelRes, value) ->
                 FilterChip(
                     selected = flashColor == value,
                     onClick = { flashColorPref.set(value) },

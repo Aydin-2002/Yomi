@@ -1,6 +1,5 @@
 package eu.kanade.tachiyomi.util.system
 
-import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -12,16 +11,13 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
-import androidx.activity.result.ActivityResultLauncher
 import androidx.appcompat.view.ContextThemeWrapper
 import androidx.core.content.getSystemService
 import androidx.core.net.toUri
 import com.hippo.unifile.UniFile
-import dev.icerock.moko.resources.StringResource
 import eu.kanade.domain.ui.model.ThemeMode
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.ui.base.delegate.ThemingDelegate
-import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.util.lang.truncateCenter
 import logcat.LogPriority
 import mihon.app.di.appGraph
@@ -64,36 +60,16 @@ fun Context.openInBrowser(url: String, forceDefaultBrowser: Boolean = false) {
 }
 
 fun Context.openInBrowser(uri: Uri, forceDefaultBrowser: Boolean = false) {
-    val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-        // Force default browser so that verified extensions don't re-open Tachiyomi
-        if (forceDefaultBrowser) {
-            defaultBrowserPackageName()?.let { setPackage(it) }
-        }
-    }
-    startActivityOrToast(intent)
-}
-
-fun Context.startActivityOrToast(intent: Intent, message: StringResource = MR.strings.no_app_found) {
-    toastIfNoActivity(message) { startActivity(intent) }
-}
-
-fun <I> ActivityResultLauncher<I>.launchOrToast(
-    context: Context,
-    input: I,
-    message: StringResource = MR.strings.file_picker_error,
-) {
-    context.toastIfNoActivity(message) { launch(input) }
-}
-
-private inline fun Context.toastIfNoActivity(message: StringResource, start: () -> Unit) {
     try {
-        start()
-    } catch (e: ActivityNotFoundException) {
-        logcat(LogPriority.WARN, e)
-        toast(message)
-    } catch (e: SecurityException) {
-        logcat(LogPriority.WARN, e)
-        toast(message)
+        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            // Force default browser so that verified extensions don't re-open Tachiyomi
+            if (forceDefaultBrowser) {
+                defaultBrowserPackageName()?.let { setPackage(it) }
+            }
+        }
+        startActivity(intent)
+    } catch (e: Exception) {
+        toast(e.message)
     }
 }
 
@@ -124,15 +100,15 @@ fun Context.createFileInCacheDir(name: String): File {
 private val ReaderGrayBackgroundColor = Color.rgb(0x20, 0x21, 0x25)
 
 /**
- * Background color of the reader for the given [readerTheme].
+ * Background color of the reader for the given [readerTheme] preference value.
  *
- * Automatic resolves against the current night mode, matching the activity background.
+ * Automatic (3) resolves against the current night mode, matching the activity background.
  */
-fun Context.readerBackgroundColor(readerTheme: ReaderPreferences.ReaderTheme): Int = when (readerTheme) {
-    ReaderPreferences.ReaderTheme.WHITE -> Color.WHITE
-    ReaderPreferences.ReaderTheme.BLACK -> Color.BLACK
-    ReaderPreferences.ReaderTheme.GRAY -> ReaderGrayBackgroundColor
-    ReaderPreferences.ReaderTheme.AUTOMATIC -> if (isNightMode()) ReaderGrayBackgroundColor else Color.WHITE
+fun Context.readerBackgroundColor(readerTheme: Int): Int = when (readerTheme) {
+    0 -> Color.WHITE // White
+    2 -> ReaderGrayBackgroundColor // Gray
+    3 -> if (isNightMode()) ReaderGrayBackgroundColor else Color.WHITE // Automatic
+    else -> Color.BLACK // Black
 }
 
 /**
@@ -146,14 +122,13 @@ fun Context.createReaderThemeContext(): Context {
     val preferences = graph.uiPreferences
     val readerPreferences = graph.readerPreferences
     val themeMode = preferences.themeMode.get()
-    val isDarkBackground = when (ReaderPreferences.ReaderTheme.fromValue(readerPreferences.readerTheme.get())) {
-        ReaderPreferences.ReaderTheme.BLACK, ReaderPreferences.ReaderTheme.GRAY -> true
-        // Automatic bg uses activity background by default
-        ReaderPreferences.ReaderTheme.AUTOMATIC -> when (themeMode) {
+    val isDarkBackground = when (readerPreferences.readerTheme.get()) {
+        1, 2 -> true // Black, Gray
+        3 -> when (themeMode) { // Automatic bg uses activity background by default
             ThemeMode.SYSTEM -> applicationContext.isNightMode()
             else -> themeMode == ThemeMode.DARK
         }
-        ReaderPreferences.ReaderTheme.WHITE -> false
+        else -> false // White
     }
     val expected = if (isDarkBackground) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
     if (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK != expected) {
@@ -205,6 +180,6 @@ val Context.isShizukuInstalled: Boolean
 fun Context.launchRequestPackageInstallsPermission() {
     Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
         data = "package:$packageName".toUri()
-        startActivityOrToast(this)
+        startActivity(this)
     }
 }

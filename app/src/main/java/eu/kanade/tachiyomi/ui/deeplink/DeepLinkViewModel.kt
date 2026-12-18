@@ -10,9 +10,10 @@ import dev.zacsweers.metro.AssistedInject
 import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
 import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
-import eu.kanade.tachiyomi.source.ResolvableSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.SChapter
+import eu.kanade.tachiyomi.source.online.ResolvableSource
+import eu.kanade.tachiyomi.source.online.UriType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -48,16 +49,30 @@ class DeepLinkViewModel(
     init {
         viewModelScope.launch(Dispatchers.IO) {
             val source = sourceManager.getAll()
-                .firstOrNull { it is ResolvableSource && it.isResolvable(query) }
-            val resource = (source as? ResolvableSource)?.let { runCatching { it.resolve(query) }.getOrNull() }
-            if (source == null || resource !is ResolvableSource.Resource.Manga) {
-                state.update { State.NoResults }
-                return@launch
+                .filterIsInstance<ResolvableSource>()
+                .firstOrNull { it.getUriType(query) != UriType.Unknown }
+
+            val manga = source?.getManga(query)?.let {
+                networkToLocalManga(it.toDomainManga(source.id))
             }
 
-            val manga = networkToLocalManga(resource.manga.toDomainManga(source.id))
-            val chapter = resource.chapter?.let { getChapterFromSChapter(it, manga, source) }
-            state.update { State.Result(manga, chapter?.id) }
+            val chapter = if (source?.getUriType(query) == UriType.Chapter && manga != null) {
+                source.getChapter(query)?.let { getChapterFromSChapter(it, manga, source) }
+            } else {
+                null
+            }
+
+            state.update {
+                if (manga == null) {
+                    State.NoResults
+                } else {
+                    if (chapter == null) {
+                        State.Result(manga)
+                    } else {
+                        State.Result(manga, chapter.id)
+                    }
+                }
+            }
         }
     }
 
@@ -65,7 +80,7 @@ class DeepLinkViewModel(
         val localChapter = getChapterByUrlAndMangaId.await(sChapter.url, manga.id)
 
         if (localChapter != null) return localChapter
-        val _ = updateMangaFromRemote(manga, updateChapters = true).getOrElse { return null }
+        updateMangaFromRemote(manga, fetchChapters = true).getOrElse { return null }
         return getChapterByUrlAndMangaId.await(sChapter.url, manga.id)
     }
 

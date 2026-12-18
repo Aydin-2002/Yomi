@@ -7,17 +7,10 @@ import tachiyomi.domain.chapter.model.Chapter
 class ShouldUpdateDbChapter {
 
     fun await(dbChapter: Chapter, sourceChapter: Chapter): Boolean {
-        return dbChapter.scanlators != sourceChapter.scanlators ||
+        return dbChapter.scanlator != sourceChapter.scanlator ||
             dbChapter.name != sourceChapter.name ||
             dbChapter.dateUpload != sourceChapter.dateUpload ||
-            dbChapter.volume != sourceChapter.volume ||
-            dbChapter.number != sourceChapter.number ||
-            dbChapter.language != sourceChapter.language ||
-            dbChapter.contentAccess != sourceChapter.contentAccess ||
-            dbChapter.note != sourceChapter.note ||
-            dbChapter.thumbnail != sourceChapter.thumbnail ||
-            dbChapter.stats != sourceChapter.stats ||
-            dbChapter.hasMusic != sourceChapter.hasMusic ||
+            dbChapter.chapterNumber != sourceChapter.chapterNumber ||
             dbChapter.sourceOrder != sourceChapter.sourceOrder ||
             dbChapter.memo != sourceChapter.memo
     }

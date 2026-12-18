@@ -7,11 +7,9 @@ import eu.kanade.tachiyomi.data.cache.CoverCache
 import tachiyomi.domain.manga.model.MangaCover
 import tachiyomi.domain.manga.model.Manga as DomainManga
 
-class MangaKeyer(
-    private val coverCache: CoverCache,
-) : Keyer<DomainManga> {
+class MangaKeyer : Keyer<DomainManga> {
     override fun key(data: DomainManga, options: Options): String {
-        return if (data.favorite && data.hasCustomCover(coverCache)) {
+        return if (data.favorite && data.hasCustomCover()) {
             "${data.id};${data.coverLastModified}"
         } else {
             "${data.thumbnailUrl};${data.coverLastModified}"

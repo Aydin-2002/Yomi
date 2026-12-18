@@ -1,0 +1,6 @@
+<!-- Modified for Yomi. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#00000000" android:fillType="evenOdd" android:pathData="M17,7a5,5 0,0 0,-10 0V10H19Q20,10 20,11V21H4V11Q4,10 7,10 M12,14V17" android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+</vector>

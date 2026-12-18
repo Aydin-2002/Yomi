@@ -15,7 +15,6 @@ import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.util.system.cancelNotification
 import eu.kanade.tachiyomi.util.system.getParcelableExtraCompat
 import eu.kanade.tachiyomi.util.system.notificationManager
-import eu.kanade.tachiyomi.util.system.startActivityOrToast
 import eu.kanade.tachiyomi.util.system.toShareIntent
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.CoroutineScope
@@ -126,7 +125,7 @@ class NotificationReceiver : BroadcastReceiver() {
      * @param uri path of file
      */
     private fun shareImage(context: Context, uri: Uri) {
-        context.startActivityOrToast(uri.toShareIntent(context))
+        context.startActivity(uri.toShareIntent(context))
     }
 
     /**
@@ -136,7 +135,7 @@ class NotificationReceiver : BroadcastReceiver() {
      * @param path path of file
      */
     private fun shareFile(context: Context, uri: Uri, fileMimeType: String) {
-        context.startActivityOrToast(uri.toShareIntent(context, fileMimeType))
+        context.startActivity(uri.toShareIntent(context, fileMimeType))
     }
 
     /**
@@ -286,6 +285,26 @@ class NotificationReceiver : BroadcastReceiver() {
         internal fun clearDownloadsPendingBroadcast(context: Context): PendingIntent {
             val intent = Intent(context, NotificationReceiver::class.java).apply {
                 action = ACTION_CLEAR_DOWNLOADS
+            }
+            return PendingIntent.getBroadcast(
+                context,
+                0,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+
+        /**
+         * Returns [PendingIntent] that starts a service which dismissed the notification
+         *
+         * @param context context of application
+         * @param notificationId id of notification
+         * @return [PendingIntent]
+         */
+        internal fun dismissNotificationPendingBroadcast(context: Context, notificationId: Int): PendingIntent {
+            val intent = Intent(context, NotificationReceiver::class.java).apply {
+                action = ACTION_DISMISS_NOTIFICATION
+                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
             }
             return PendingIntent.getBroadcast(
                 context,

@@ -2,7 +2,6 @@ package tachiyomi.domain.chapter.model
 
 import kotlinx.serialization.json.JsonObject
 import mihon.core.common.extensions.EMPTY
-import tachiyomi.domain.chapter.service.ChapterRecognition
 import kotlin.time.Instant
 
 data class Chapter(
@@ -16,23 +15,10 @@ data class Chapter(
     val url: String,
     val name: String,
     val dateUpload: Instant?,
-    val volume: String?,
-    val number: String?,
-    val scanlators: List<String>,
-    val language: String?,
-    val contentAccess: ContentAccess,
-    val note: String?,
-    val thumbnail: ChapterThumbnail?,
-    val stats: ChapterStats,
-    val hasMusic: Boolean,
+    val chapterNumber: Double,
+    val scanlator: String?,
     val memo: JsonObject,
 ) {
-    /** [number] as a double, -1 when unknown, for code that doesn't handle [number] yet. */
-    val chapterNumber: Double = number.toChapterNumber()
-
-    val scanlator: String?
-        get() = scanlators.toScanlator()
-
     val isRecognizedNumber: Boolean
         get() = chapterNumber >= 0f
 
@@ -41,23 +27,12 @@ data class Chapter(
             name = other.name,
             url = other.url,
             dateUpload = other.dateUpload,
-            volume = other.volume,
-            number = other.number,
-            scanlators = other.scanlators,
-            language = other.language,
-            contentAccess = other.contentAccess,
-            note = other.note,
-            thumbnail = other.thumbnail,
-            stats = other.stats,
-            hasMusic = other.hasMusic,
+            chapterNumber = other.chapterNumber,
+            scanlator = other.scanlator?.ifBlank { null },
         )
     }
 
     companion object {
-        const val NAN = "nan"
-
-        val numberPattern = Regex("""-?\d+(?:\.\d+)?[a-z]?""")
-
         fun create() = Chapter(
             id = -1,
             mangaId = -1,
@@ -69,22 +44,9 @@ data class Chapter(
             url = "",
             name = "",
             dateUpload = null,
-            volume = NAN,
-            number = NAN,
-            scanlators = emptyList(),
-            language = null,
-            contentAccess = ContentAccess.Open,
-            note = null,
-            thumbnail = null,
-            stats = ChapterStats(),
-            hasMusic = false,
+            chapterNumber = -1.0,
+            scanlator = null,
             memo = JsonObject.EMPTY,
         )
     }
 }
-
-fun String?.toChapterNumber(): Double {
-    return this?.takeIf(Chapter.numberPattern::matches)?.let(ChapterRecognition::toDouble) ?: -1.0
-}
-
-fun List<String>.toScanlator(): String? = joinToString().ifEmpty { null }

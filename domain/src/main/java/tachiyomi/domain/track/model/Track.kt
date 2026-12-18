@@ -1,9 +1,8 @@
 package tachiyomi.domain.track.model
 
-import kotlinx.serialization.Serializable
+import java.io.Serializable
 import kotlin.time.Instant
 
-@Serializable
 data class Track(
     val id: Long,
     val mangaId: Long,
@@ -19,4 +18,4 @@ data class Track(
     val startDate: Instant?,
     val finishDate: Instant?,
     val private: Boolean,
-)
+) : Serializable

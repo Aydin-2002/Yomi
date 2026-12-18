@@ -1,0 +1,6 @@
+<!-- Modified for Yomi. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFF" android:fillType="evenOdd" android:pathData="M6,9V7a6,6 0,1 1,12 0V9H19Q21,9 21,11V21Q21,23 19,23H5Q3,23 3,21V11Q3,9 5,9Z M8,9H16V7a4,4 0,1 0,-8 0Z M12,13a2,2 0,1 0,0 4a2,2 0,1 0,0 -4Z" />
+</vector>

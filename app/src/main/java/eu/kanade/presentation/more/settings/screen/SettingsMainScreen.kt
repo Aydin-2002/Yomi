@@ -22,17 +22,16 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
-import androidx.navigation3.runtime.NavKey
+import cafe.adriel.voyager.navigator.LocalNavigator
+import cafe.adriel.voyager.navigator.Navigator
+import cafe.adriel.voyager.navigator.currentOrThrow
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
-import eu.kanade.presentation.more.settings.screen.about.getVersionName
+import eu.kanade.presentation.more.settings.screen.about.AboutScreen
 import eu.kanade.presentation.more.settings.widget.TextPreferenceWidget
-import kotlinx.serialization.Serializable
-import mihon.core.navigation.AboutRoute
-import mihon.core.navigation.LocalNavigator
-import mihon.core.navigation.Navigator
-import mihon.core.navigation.SettingsSearchRoute
+import eu.kanade.presentation.util.LocalBackPress
+import eu.kanade.presentation.util.Screen
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.automirroredrounded.ChromeReaderMode
 import mihon.icons.materialsymbols.rounded.Code
@@ -45,13 +44,17 @@ import mihon.icons.materialsymbols.rounded.Search
 import mihon.icons.materialsymbols.rounded.Security
 import mihon.icons.materialsymbols.rounded.Storage
 import mihon.icons.materialsymbols.rounded.Sync
-import mihon.presentation.core.util.isTabletUi
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
+import cafe.adriel.voyager.core.screen.Screen as VoyagerScreen
 
-@Serializable
-data object SettingsMainScreen : NavKey {
+object SettingsMainScreen : Screen() {
+
+    @Composable
+    override fun Content() {
+        Content(twoPane = false)
+    }
 
     @Composable
     private fun getPalerSurface(): Color {
@@ -70,9 +73,9 @@ data object SettingsMainScreen : NavKey {
     }
 
     @Composable
-    fun Content() {
-        val navigator = LocalNavigator.current
-        val twoPane = isTabletUi()
+    fun Content(twoPane: Boolean) {
+        val navigator = LocalNavigator.currentOrThrow
+        val backPress = LocalBackPress.currentOrThrow
         val containerColor = if (twoPane) getPalerSurface() else MaterialTheme.colorScheme.surface
         val topBarState = rememberTopAppBarState()
 
@@ -81,17 +84,14 @@ data object SettingsMainScreen : NavKey {
             topBar = { scrollBehavior ->
                 AppBar(
                     title = stringResource(MR.strings.label_settings),
-                    navigateUp = {
-                        navigator.popTo { it == SettingsMainScreen }
-                        navigator.pop()
-                    },
+                    navigateUp = backPress::invoke,
                     actions = {
                         AppBarActions(
                             listOf(
                                 AppBar.Action(
                                     title = stringResource(MR.strings.action_search),
                                     icon = MaterialSymbols.Rounded.Search,
-                                    onClick = { navigator.navigate(SettingsSearchRoute, twoPane) },
+                                    onClick = { navigator.navigate(SettingsSearchScreen(), twoPane) },
                                 ),
                             ),
                         )
@@ -103,10 +103,8 @@ data object SettingsMainScreen : NavKey {
             content = { contentPadding ->
                 val state = rememberLazyListState()
                 val indexSelected = if (twoPane) {
-                    val detail = navigator.routes.takeLastWhile { it != SettingsMainScreen }.firstOrNull()
-                    items.indexOfFirst { it.screen == detail }
-                        .takeIf { it > -1 } // Don't trigger if route for right side hasn't been added yet
-                        ?.also {
+                    items.indexOfFirst { it.screen::class == navigator.items.first()::class }
+                        .also {
                             LaunchedEffect(Unit) {
                                 state.animateScrollToItem(it)
                                 if (it > 0) {
@@ -160,9 +158,8 @@ data object SettingsMainScreen : NavKey {
         )
     }
 
-    private fun Navigator.navigate(screen: NavKey, twoPane: Boolean) {
-        if (twoPane) popTo { it == SettingsMainScreen }
-        push(screen)
+    private fun Navigator.navigate(screen: VoyagerScreen, twoPane: Boolean) {
+        if (twoPane) replaceAll(screen) else push(screen)
     }
 
     private data class Item(
@@ -170,7 +167,7 @@ data object SettingsMainScreen : NavKey {
         val subtitleRes: StringResource? = null,
         val formatSubtitle: @Composable () -> String? = { subtitleRes?.let { stringResource(it) } },
         val icon: ImageVector,
-        val screen: NavKey,
+        val screen: VoyagerScreen,
     )
 
     private val items = listOf(
@@ -231,23 +228,10 @@ data object SettingsMainScreen : NavKey {
         Item(
             titleRes = MR.strings.pref_category_about,
             formatSubtitle = {
-                "${stringResource(MR.strings.app_name)} ${getVersionName(buildTime = null)}"
+                "${stringResource(MR.strings.app_name)} ${AboutScreen.getVersionName(withBuildDate = false)}"
             },
             icon = MaterialSymbols.Rounded.Info,
-            screen = AboutRoute,
+            screen = AboutScreen,
         ),
     )
-}
-
-/**
- * Opens settings at [screen], or at the main screen if null. In two panes, reuses open settings as the list pane and
- * shows Appearance when no [screen] is given.
- */
-fun Navigator.openSettings(screen: NavKey? = null, twoPane: Boolean) {
-    if (!twoPane) {
-        push(screen ?: SettingsMainScreen)
-        return
-    }
-    if (!popTo { it == SettingsMainScreen }) push(SettingsMainScreen)
-    push(screen ?: SettingsAppearanceScreen)
 }

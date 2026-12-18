@@ -5,39 +5,44 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cafe.adriel.voyager.navigator.LocalNavigator
+import cafe.adriel.voyager.navigator.currentOrThrow
 import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.presentation.browse.ExtensionFilterScreen
-import eu.kanade.tachiyomi.util.system.toast
+import eu.kanade.presentation.util.Screen
 import kotlinx.coroutines.flow.collectLatest
-import mihon.core.navigation.LocalNavigator
+import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.screens.LoadingScreen
 
-@Composable
-fun ExtensionFilterScreen() {
-    val context = LocalContext.current
-    val navigator = LocalNavigator.current
-    val viewModel = metroViewModel<ExtensionFilterViewModel>()
-    val state by viewModel.state.collectAsStateWithLifecycle()
+class ExtensionFilterScreen : Screen() {
 
-    if (state is ExtensionFilterState.Loading) {
-        LoadingScreen()
-        return
-    }
+    @Composable
+    override fun Content() {
+        val context = LocalContext.current
+        val navigator = LocalNavigator.currentOrThrow
+        val viewModel = metroViewModel<ExtensionFilterViewModel>()
+        val state by viewModel.state.collectAsStateWithLifecycle()
 
-    val successState = state as ExtensionFilterState.Success
+        if (state is ExtensionFilterState.Loading) {
+            LoadingScreen()
+            return
+        }
 
-    ExtensionFilterScreen(
-        navigateUp = navigator::pop,
-        state = successState,
-        onClickToggle = viewModel::toggle,
-    )
+        val successState = state as ExtensionFilterState.Success
 
-    LaunchedEffect(Unit) {
-        viewModel.events.collectLatest {
-            when (it) {
-                ExtensionFilterEvent.FailedFetchingLanguages -> {
-                    context.toast(MR.strings.internal_error)
+        ExtensionFilterScreen(
+            navigateUp = navigator::pop,
+            state = successState,
+            onClickToggle = viewModel::toggle,
+        )
+
+        LaunchedEffect(Unit) {
+            viewModel.events.collectLatest {
+                when (it) {
+                    ExtensionFilterEvent.FailedFetchingLanguages -> {
+                        context.stringResource(MR.strings.internal_error)
+                    }
                 }
             }
         }

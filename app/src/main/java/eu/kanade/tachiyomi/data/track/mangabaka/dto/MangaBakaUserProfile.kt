@@ -17,6 +17,4 @@ data class MangaBakaUserProfile(
     val nickname: String?,
     @SerialName("preferred_username")
     val preferredUsername: String?,
-    @SerialName("library_default_state")
-    val libraryDefaultStatus: String?,
 )

@@ -1,3 +1,4 @@
+// Modified for Yomi.
 package eu.kanade.presentation.components
 
 import androidx.compose.foundation.layout.Column
@@ -46,6 +47,7 @@ fun TabbedScreen(
             SearchToolbar(
                 titleContent = { AppBarTitle(stringResource(titleRes)) },
                 searchEnabled = searchEnabled,
+                beforeSearch = tab.beforeSearch,
                 searchQuery = if (searchEnabled) searchQuery else null,
                 onChangeSearchQuery = onChangeSearchQuery,
                 actions = { AppBarActions(tab.actions) },
@@ -92,6 +94,7 @@ data class TabContent(
     val titleRes: StringResource,
     val badgeNumber: Int? = null,
     val searchEnabled: Boolean = false,
+    val beforeSearch: @Composable () -> Unit = {},
     val actions: List<AppBar.AppBarAction> = listOf(),
     val content: @Composable (contentPadding: PaddingValues, snackbarHostState: SnackbarHostState) -> Unit,
 )

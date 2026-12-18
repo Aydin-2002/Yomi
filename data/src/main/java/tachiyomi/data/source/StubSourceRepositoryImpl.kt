@@ -30,13 +30,13 @@ class StubSourceRepositoryImpl(
             .awaitAsOneOrNull()
     }
 
-    override suspend fun upsertStubSource(id: Long, language: String, name: String) {
-        database.sourceQueries.upsert(id = id, name = name, language = language)
+    override suspend fun upsertStubSource(id: Long, lang: String, name: String) {
+        database.sourceQueries.upsert(id = id, name = name, language = lang)
     }
 
     private fun mapStubSource(
         id: Long,
         name: String,
-        language: String,
-    ): StubSource = StubSource(id = id, language = language, name = name)
+        lang: String,
+    ): StubSource = StubSource(id = id, lang = lang, name = name)
 }

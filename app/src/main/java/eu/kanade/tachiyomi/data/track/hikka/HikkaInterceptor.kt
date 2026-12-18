@@ -6,11 +6,10 @@ import eu.kanade.tachiyomi.network.parseAs
 import kotlinx.serialization.json.Json
 import okhttp3.Interceptor
 import okhttp3.Response
+import uy.kohesive.injekt.injectLazy
 
-class HikkaInterceptor(
-    private val hikka: Hikka,
-    private val json: Json,
-) : Interceptor {
+class HikkaInterceptor(private val hikka: Hikka) : Interceptor {
+    private val json: Json by injectLazy()
 
     @Volatile
     private var oauth: HKOAuth? = hikka.loadOAuth()

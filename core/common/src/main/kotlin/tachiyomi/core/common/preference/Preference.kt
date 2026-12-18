@@ -65,7 +65,6 @@ operator fun <T> Preference<Set<T>>.minusAssign(item: T) {
     set(get() - item)
 }
 
-@IgnorableReturnValue
 fun Preference<Boolean>.toggle(): Boolean {
     set(!get())
     return get()

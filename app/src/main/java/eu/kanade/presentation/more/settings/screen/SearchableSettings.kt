@@ -3,14 +3,13 @@ package eu.kanade.presentation.more.settings.screen
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
-import androidx.navigation3.runtime.NavKey
+import cafe.adriel.voyager.core.screen.Screen
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.PreferenceScaffold
-import mihon.core.navigation.LocalBackButtonVisibility
-import mihon.core.navigation.LocalNavigator
+import eu.kanade.presentation.util.LocalBackPress
 
-interface SearchableSettings : NavKey {
+interface SearchableSettings : Screen {
 
     @Composable
     @ReadOnlyComposable
@@ -24,16 +23,11 @@ interface SearchableSettings : NavKey {
     }
 
     @Composable
-    fun Content() {
-        val navigator = LocalNavigator.current
-        val backVisibility = LocalBackButtonVisibility.current
-
+    override fun Content() {
+        val handleBack = LocalBackPress.current
         PreferenceScaffold(
             titleRes = getTitleRes(),
-            onBackPressed = {
-                navigator.pop()
-                Unit
-            }.takeIf { backVisibility },
+            onBackPressed = if (handleBack != null) handleBack::invoke else null,
             actions = { AppBarAction() },
             itemsProvider = { getPreferences() },
         )

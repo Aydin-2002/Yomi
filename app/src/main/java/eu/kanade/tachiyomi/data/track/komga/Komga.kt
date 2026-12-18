@@ -1,33 +1,19 @@
 package eu.kanade.tachiyomi.data.track.komga
 
 import dev.icerock.moko.resources.StringResource
-import dev.zacsweers.metro.AppScope
-import dev.zacsweers.metro.Inject
-import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.BaseTracker
 import eu.kanade.tachiyomi.data.track.EnhancedTracker
-import eu.kanade.tachiyomi.data.track.TrackerDependencies
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.source.Source
-import eu.kanade.tachiyomi.source.online.HttpSource
-import kotlinx.serialization.json.Json
-import tachiyomi.domain.manga.interactor.GetManga
+import okhttp3.Dns
+import okhttp3.OkHttpClient
 import tachiyomi.domain.manga.model.Manga
-import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
 import tachiyomi.domain.track.model.Track as DomainTrack
 
-@Inject
-@SingleIn(AppScope::class)
-class Komga(
-    dependencies: TrackerDependencies,
-    private val json: Json,
-    private val getManga: Lazy<GetManga>,
-    private val sourceManager: Lazy<SourceManager>,
-) : BaseTracker(6L, "Komga", dependencies),
-    EnhancedTracker {
+class Komga(id: Long) : BaseTracker(id, "Komga"), EnhancedTracker {
 
     companion object {
         const val UNREAD = 1L
@@ -35,7 +21,13 @@ class Komga(
         const val COMPLETED = 3L
     }
 
-    val api by lazy { KomgaApi(id, json) }
+    override val client: OkHttpClient by lazy {
+        networkService.client.newBuilder()
+            .dns(Dns.SYSTEM) // don't use DNS over HTTPS as it breaks IP addressing
+            .build()
+    }
+
+    val api by lazy { KomgaApi(id, client) }
 
     override fun getLogo() = R.drawable.brand_komga
 
@@ -69,7 +61,7 @@ class Komga(
             }
         }
 
-        return api.updateProgress(getSource(track), track)
+        return api.updateProgress(track)
     }
 
     override suspend fun bind(track: Track, hasReadChapters: Boolean): Track {
@@ -81,7 +73,7 @@ class Komga(
     }
 
     override suspend fun refresh(track: Track): Track {
-        val remoteTrack = api.getTrackSearch(getSource(track), track.tracking_url)
+        val remoteTrack = api.getTrackSearch(track.tracking_url)
         track.copyPersonalFrom(remoteTrack)
         track.total_chapters = remoteTrack.total_chapters
         return track
@@ -97,36 +89,24 @@ class Komga(
         saveCredentials("user", "pass")
     }
 
-    override fun getAcceptedSources() = listOf(
-        4508733312114627536L, // Komga
-        8074481155021144106L, // Komga (2)
-        5132811728275817394L, // Komga (3)
-    )
+    override fun getAcceptedSources() = listOf("eu.kanade.tachiyomi.extension.all.komga.Komga")
 
     override suspend fun match(manga: Manga): TrackSearch? =
         try {
-            api.getTrackSearch(getSource(manga.source), manga.url)
+            api.getTrackSearch(manga.url)
         } catch (_: Exception) {
             null
         }
 
     override fun isTrackFrom(track: DomainTrack, manga: Manga, source: Source?): Boolean =
-        track.trackerId == id &&
-            track.remoteUrl.komgaPath()?.let { it == manga.url.komgaPath() } == true &&
-            source?.let { accept(it) } == true
+        track.remoteUrl == manga.url && source?.let { accept(it) } == true
 
     override fun migrateTrack(track: DomainTrack, manga: Manga, newSource: Source): DomainTrack? =
-        if (accept(newSource) && manga.url.komgaPath() != null) {
+        if (accept(newSource)) {
             track.copy(remoteUrl = manga.url)
         } else {
             null
         }
 
     override suspend fun updateUserConfig() = Unit
-
-    private suspend fun getSource(track: Track): HttpSource = getSource(getManga.value.await(track.manga_id)!!.source)
-
-    // Requests go through the source so they carry the extension's authentication
-    private suspend fun getSource(sourceId: Long): HttpSource =
-        sourceManager.value.get(sourceId) as? HttpSource ?: throw Exception("Komga extension not installed")
 }

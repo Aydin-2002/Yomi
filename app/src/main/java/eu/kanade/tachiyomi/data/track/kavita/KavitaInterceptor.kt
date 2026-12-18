@@ -3,18 +3,17 @@ package eu.kanade.tachiyomi.data.track.kavita
 import eu.kanade.tachiyomi.BuildConfig
 import okhttp3.Interceptor
 import okhttp3.Response
-import java.io.IOException
 
 class KavitaInterceptor(private val kavita: Kavita) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val originalRequest = chain.request()
-        val apiUrl = kavita.api.getApiFromUrl(originalRequest.url.toString())
-        if (kavita.authentications?.getToken(apiUrl) == null) {
-            kavita.loadOAuth(apiUrl)
+        if (kavita.authentications == null) {
+            kavita.loadOAuth()
         }
-        val jwtToken = kavita.authentications?.getToken(apiUrl)
-            ?: throw IOException("Could not log in to the Kavita server at $apiUrl")
+        val jwtToken = kavita.authentications?.getToken(
+            kavita.api.getApiFromUrl(originalRequest.url.toString()),
+        )
 
         // Add the authorization header to the original request.
         val authRequest = originalRequest.newBuilder()

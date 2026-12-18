@@ -18,12 +18,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEachIndexed
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cafe.adriel.voyager.navigator.LocalNavigator
+import cafe.adriel.voyager.navigator.currentOrThrow
 import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.presentation.category.visualName
 import eu.kanade.presentation.components.TabbedDialog
 import eu.kanade.presentation.components.TabbedDialogPaddings
-import mihon.core.navigation.LocalNavigator
-import mihon.core.navigation.MangaRoute
+import eu.kanade.presentation.util.Screen
+import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import tachiyomi.core.common.preference.TriState
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.SettingsItemsPaddings
@@ -33,30 +35,33 @@ import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.LoadingScreen
 import tachiyomi.presentation.core.util.collectAsState
 
-@Composable
-fun UpcomingScreen() {
-    val navigator = LocalNavigator.current
+class UpcomingScreen : Screen() {
 
-    val viewModel = metroViewModel<UpcomingViewModel>()
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    @Composable
+    override fun Content() {
+        val navigator = LocalNavigator.currentOrThrow
 
-    when (state.dialog) {
-        is UpcomingViewModel.Dialog.FilterSheet -> {
-            UpcomingFilterDialog(
-                viewModel = viewModel,
-            )
+        val viewModel = metroViewModel<UpcomingViewModel>()
+        val state by viewModel.state.collectAsStateWithLifecycle()
+
+        when (state.dialog) {
+            is UpcomingViewModel.Dialog.FilterSheet -> {
+                UpcomingFilterDialog(
+                    viewModel = viewModel,
+                )
+            }
+
+            null -> {}
         }
 
-        null -> {}
+        UpcomingScreenContent(
+            state = state,
+            setSelectedYearMonth = viewModel::setSelectedYearMonth,
+            onClickUpcoming = { navigator.push(MangaScreen(it.id)) },
+            hasActiveFilters = state.hasActiveFilters,
+            onClickFilter = viewModel::showFilterDialog,
+        )
     }
-
-    UpcomingScreenContent(
-        state = state,
-        setSelectedYearMonth = viewModel::setSelectedYearMonth,
-        onClickUpcoming = { navigator.push(MangaRoute(it.id)) },
-        hasActiveFilters = state.hasActiveFilters,
-        onClickFilter = viewModel::showFilterDialog,
-    )
 }
 
 @Composable

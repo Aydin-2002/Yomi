@@ -340,9 +340,8 @@ class LibraryUpdateNotifier(
                     )
                 } else {
                     // "Chapter 2.5 and 10 more"
-                    context.pluralStringResource(
-                        MR.plurals.notification_chapters_single_and_more,
-                        remaining,
+                    context.stringResource(
+                        MR.strings.notification_chapters_single_and_more,
                         displayableChapterNumbers.first(),
                         remaining,
                     )

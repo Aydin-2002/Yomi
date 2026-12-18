@@ -9,12 +9,8 @@ import tachiyomi.domain.manga.model.Manga
 /**
  * Gets next unread chapter with filters and sorting applied
  */
-fun List<Chapter>.getNextUnread(
-    manga: Manga,
-    downloadedOnly: Boolean,
-    downloadManager: DownloadManager,
-): Chapter? {
-    return applyFilters(manga, downloadedOnly, downloadManager).let { chapters ->
+fun List<Chapter>.getNextUnread(manga: Manga, downloadManager: DownloadManager): Chapter? {
+    return applyFilters(manga, downloadManager).let { chapters ->
         if (manga.sortDescending()) {
             chapters.findLast { !it.read }
         } else {
@@ -26,8 +22,8 @@ fun List<Chapter>.getNextUnread(
 /**
  * Gets next unread chapter with filters and sorting applied
  */
-fun List<ChapterList.Item>.getNextUnread(manga: Manga, downloadedOnly: Boolean): Chapter? {
-    return applyFilters(manga, downloadedOnly).let { chapters ->
+fun List<ChapterList.Item>.getNextUnread(manga: Manga): Chapter? {
+    return applyFilters(manga).let { chapters ->
         if (manga.sortDescending()) {
             chapters.findLast { !it.chapter.read }
         } else {

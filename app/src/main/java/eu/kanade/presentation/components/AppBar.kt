@@ -1,3 +1,4 @@
+// Modified for Yomi.
 package eu.kanade.presentation.components
 
 import androidx.compose.foundation.basicMarquee
@@ -44,9 +45,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -199,7 +198,7 @@ fun AppBarActions(
 ) {
     var showMenu by remember { mutableStateOf(false) }
 
-    actions.filterIsInstance<AppBar.Action>().forEach {
+    actions.filterIsInstance<AppBar.Action>().map {
         TooltipBox(
             positionProvider = rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
             tooltip = {
@@ -249,7 +248,7 @@ fun AppBarActions(
             expanded = showMenu,
             onDismissRequest = { showMenu = false },
         ) {
-            overflowActions.forEach {
+            overflowActions.map {
                 DropdownMenuItem(
                     onClick = {
                         it.onClick()
@@ -275,6 +274,7 @@ fun SearchToolbar(
     titleContent: @Composable () -> Unit = {},
     navigateUp: (() -> Unit)? = null,
     searchEnabled: Boolean = true,
+    beforeSearch: @Composable () -> Unit = {},
     placeholderText: String? = null,
     onSearch: (String) -> Unit = {},
     onClickCloseSearch: () -> Unit = { onChangeSearchQuery(null) },
@@ -308,7 +308,6 @@ fun SearchToolbar(
 
             val keyboardController = LocalSoftwareKeyboardController.current
             val focusManager = LocalFocusManager.current
-            val inputModeManager = LocalInputModeManager.current
 
             val searchAndClearFocus: () -> Unit = f@{
                 val query = searchFieldState.text.toString()
@@ -316,9 +315,7 @@ fun SearchToolbar(
                 onSearch(query)
                 focusManager.clearFocus()
                 keyboardController?.hide()
-                if (inputModeManager.inputMode == InputMode.Keyboard) {
-                    focusManager.moveFocus(FocusDirection.Next)
-                }
+                focusManager.moveFocus(FocusDirection.Next)
             }
 
             BasicTextField(
@@ -363,6 +360,7 @@ fun SearchToolbar(
         },
         navigateUp = if (searchQuery == null) navigateUp else onClickCloseSearch,
         actions = {
+            if (searchQuery == null) beforeSearch()
             key("search") {
                 val onClick = { onChangeSearchQuery("") }
 

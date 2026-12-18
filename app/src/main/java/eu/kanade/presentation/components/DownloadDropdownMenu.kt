@@ -60,7 +60,7 @@ private fun DownloadDropdownMenuItems(
         DownloadAction.BOOKMARKED_CHAPTERS to stringResource(MR.strings.download_bookmarked),
     )
 
-    options.forEach { (downloadAction, string) ->
+    options.map { (downloadAction, string) ->
         DropdownMenuItem(
             text = { Text(text = string) },
             onClick = {

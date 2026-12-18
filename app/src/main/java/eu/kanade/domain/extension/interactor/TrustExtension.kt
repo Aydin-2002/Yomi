@@ -1,3 +1,4 @@
+// Modified for Yomi.
 package eu.kanade.domain.extension.interactor
 
 import android.content.pm.PackageInfo
@@ -31,6 +32,17 @@ class TrustExtension(
             val removed = exts.filterNot { it.startsWith("$pkgName:") }.toMutableSet()
 
             removed.also { it += "$pkgName:$versionCode:$signatureHash" }
+        }
+    }
+
+    fun trustBatch(items: List<eu.kanade.tachiyomi.extension.model.Extension.NotLoaded>) {
+        val byPackage = items.mapNotNull { item ->
+            val reason = item.reason as? eu.kanade.tachiyomi.extension.model.Extension.NotLoaded.Reason.Untrusted
+                ?: return@mapNotNull null
+            item.pkgName to "${item.pkgName}:${item.versionCode}:${reason.signatureHash}"
+        }.toMap()
+        preferences.trustedExtensions.getAndSet { old ->
+            old.filterNot { it.substringBefore(':') in byPackage }.toSet() + byPackage.values
         }
     }
 

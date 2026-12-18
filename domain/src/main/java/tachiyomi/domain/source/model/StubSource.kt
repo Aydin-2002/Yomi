@@ -10,15 +10,11 @@ import eu.kanade.tachiyomi.source.model.SMangaUpdate
 
 data class StubSource(
     override val id: Long,
-    override val language: String,
+    override val lang: String,
     override val name: String,
 ) : Source {
 
-    @Deprecated("Use the language API instead", ReplaceWith("language"))
-    override val lang: String
-        get() = legacyLangOf(language)
-
-    private val isInvalid: Boolean = name.isBlank() || language.isBlank()
+    private val isInvalid: Boolean = name.isBlank() || lang.isBlank()
 
     override val supportsLatest: Boolean = false
 
@@ -40,11 +36,11 @@ data class StubSource(
         throw SourceNotInstalledException()
 
     override fun toString(): String =
-        if (!isInvalid) "$name (${legacyLangOf(language).uppercase()})" else id.toString()
+        if (!isInvalid) "$name (${lang.uppercase()})" else id.toString()
 
     companion object {
         fun from(source: Source): StubSource {
-            return StubSource(id = source.id, language = source.language, name = source.name)
+            return StubSource(id = source.id, lang = source.lang, name = source.name)
         }
     }
 }

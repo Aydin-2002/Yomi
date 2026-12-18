@@ -1,28 +1,18 @@
 package eu.kanade.tachiyomi.data.track.anilist
 
 import dev.icerock.moko.resources.StringResource
-import dev.zacsweers.metro.AppScope
-import dev.zacsweers.metro.Inject
-import dev.zacsweers.metro.SingleIn
 import eu.kanade.domain.track.model.toDbTrack
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.BaseTracker
 import eu.kanade.tachiyomi.data.track.DeletableTracker
-import eu.kanade.tachiyomi.data.track.TrackerDependencies
 import eu.kanade.tachiyomi.data.track.anilist.dto.ALOAuth
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import kotlinx.serialization.json.Json
 import tachiyomi.i18n.MR
 import tachiyomi.domain.track.model.Track as DomainTrack
 
-@Inject
-@SingleIn(AppScope::class)
-class Anilist(
-    dependencies: TrackerDependencies,
-    private val json: Json,
-) : BaseTracker(2L, "AniList", dependencies),
-    DeletableTracker {
+class Anilist(id: Long) : BaseTracker(id, "AniList"), DeletableTracker {
 
     companion object {
         const val READING = 1L
@@ -41,6 +31,8 @@ class Anilist(
         private const val SEARCH_ID_PREFIX = "id:"
     }
 
+    private val json: Json by lazy { appGraph.json }
+
     private val interceptor by lazy { AnilistInterceptor(this, getPassword()) }
 
     private val api by lazy { AnilistApi(id, client, interceptor) }
@@ -54,7 +46,7 @@ class Anilist(
     init {
         // If the preference is an int from APIv1, logout user to force using APIv2
         try {
-            val _ = scorePreference.get()
+            scorePreference.get()
         } catch (_: ClassCastException) {
             logout()
             scorePreference.delete()
@@ -142,7 +134,7 @@ class Anilist(
                 else -> "😊"
             }
 
-            else -> track.toApiScore(trackPreferences)
+            else -> track.toApiScore(appGraph.trackPreferences)
         }
     }
 

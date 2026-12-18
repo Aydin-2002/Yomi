@@ -33,6 +33,7 @@ import okhttp3.FormBody
 import okhttp3.Headers.Companion.headersOf
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
+import uy.kohesive.injekt.injectLazy
 import java.math.RoundingMode
 import java.security.SecureRandom
 import java.util.Base64
@@ -43,8 +44,9 @@ class MangaBakaApi(
     private val trackerId: Long,
     baseClient: OkHttpClient,
     interceptor: MangaBakaInterceptor,
-    private val json: Json,
 ) {
+
+    private val json: Json by injectLazy()
 
     private val client = baseClient.newBuilder().addInterceptor {
         it.request().newBuilder()
@@ -122,7 +124,6 @@ class MangaBakaApi(
                         remote_id = track.remote_id
                         title = additionalData.chooseBestTitle()
                         status = userData.getStatus()
-                        total_chapters = additionalData.finalChapter
                         score = userData.rating?.toDouble() ?: 0.0
                         started_reading_date = parseIsoDateAsLocalStartOfDay(userData.startDate) ?: 0
                         finished_reading_date = parseIsoDateAsLocalStartOfDay(userData.finishDate) ?: 0
@@ -209,7 +210,6 @@ class MangaBakaApi(
             }
             authors = item.authors.orEmpty()
             artists = item.artists.orEmpty()
-            total_chapters = item.finalChapter
         }
     }
 

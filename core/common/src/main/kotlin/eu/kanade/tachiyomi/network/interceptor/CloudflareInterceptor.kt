@@ -1,3 +1,4 @@
+// Modified for Yomi.
 package eu.kanade.tachiyomi.network.interceptor
 
 import android.annotation.SuppressLint
@@ -128,6 +129,7 @@ class CloudflareInterceptor(
         var challengeFound = false
         var cloudflareBypassed = false
         var challengeFailed = false
+        var isWebViewOutdated = false
         var isRenderProcessGone = false
 
         val origRequestUrl = originalRequest.url.toString()
@@ -174,7 +176,7 @@ class CloudflareInterceptor(
                     object {
                         @Suppress("unused")
                         @JavascriptInterface
-                        fun postMessage(event: String) = executor.execute { onChallengeEvent(event) }
+                        fun postMessage(event: String) = onChallengeEvent(event)
                     },
                     "mihon",
                 )
@@ -232,9 +234,8 @@ class CloudflareInterceptor(
 
         executor.execute {
             // Only destroy can be called on a WebView whose renderer is gone
-            if (!cloudflareBypassed && !isRenderProcessGone && webview?.isOutdated() == true) {
-                // Prompt user to update WebView if it seems too outdated
-                context.toast(MR.strings.information_webview_outdated, Toast.LENGTH_LONG)
+            if (!cloudflareBypassed && !isRenderProcessGone) {
+                isWebViewOutdated = webview?.isOutdated() == true
             }
 
             webview?.run {
@@ -259,6 +260,11 @@ class CloudflareInterceptor(
         if (!cloudflareBypassed) {
             // A clearance from a failed challenge would only be rejected again
             cookieManager.remove(originalRequest.url, COOKIE_NAMES, 0)
+            // Prompt user to update WebView if it seems too outdated
+            if (isWebViewOutdated) {
+                context.toast(MR.strings.information_webview_outdated, Toast.LENGTH_LONG)
+            }
+
             throw CloudflareBypassException()
         }
     }
@@ -272,4 +278,4 @@ private fun HttpUrl.origin(): String {
 private val SERVER_CHECK = arrayOf("cloudflare-nginx", "cloudflare")
 private val COOKIE_NAMES = listOf("cf_clearance")
 
-private class CloudflareBypassException : Exception()
+class CloudflareBypassException : Exception()

@@ -1,3 +1,4 @@
+// Modified for Yomi.
 package eu.kanade.tachiyomi.extension.util
 
 import android.content.Context
@@ -23,7 +24,6 @@ import mihon.data.dalvik.DelegateLastClassLoaderCompat
 import mihon.domain.extension.model.ContentWarning
 import mihon.domain.extension.model.ExtensionStore
 import tachiyomi.core.common.util.system.logcat
-import tachiyomi.domain.source.model.legacyLang
 import java.io.File
 import java.io.IOException
 
@@ -46,12 +46,13 @@ internal object ExtensionLoader {
     private const val EXTENSION_FEATURE = "tachiyomi.extension"
     private const val METADATA_SOURCE_CLASS = "tachiyomi.extension.class"
     private const val METADATA_SOURCE_FACTORY = "tachiyomi.extension.factory"
+    private const val METADATA_NSFW = "tachiyomi.extension.nsfw"
 
     private const val METADATA_NAME = "tachiyomix.name"
     private const val METADATA_EXTENSION_LIB = "tachiyomix.extensionLib"
     private const val METADATA_CONTENT_WARNING = "tachiyomix.contentWarning"
 
-    val SUPPORTED_LIB_VERSIONS = listOf(1.6)
+    private val SUPPORTED_LIB_VERSIONS = listOf(1.4, 1.6)
 
     @Suppress("DEPRECATION")
     private val PACKAGE_FLAGS = PackageManager.GET_CONFIGURATIONS or
@@ -63,6 +64,19 @@ internal object ExtensionLoader {
 
     private fun getPrivateExtensionDir(context: Context) = File(context.filesDir, "exts")
 
+    @Synchronized
+    fun removeCheckedPrivate(context: Context, expected: Extension.Loaded): Boolean {
+        if (expected.isShared) return false
+        val file = File(getPrivateExtensionDir(context), "${expected.pkgName}.$PRIVATE_EXTENSION_EXTENSION")
+        val info = getArchivePackageInfo(context, file) ?: return false
+        if (info.packageName != expected.pkgName ||
+            PackageInfoCompat.getLongVersionCode(info) != expected.versionCode ||
+            getSignatures(info) != expected.signatures
+        ) return false
+        return file.delete()
+    }
+
+    @Synchronized
     fun installPrivateExtensionFile(context: Context, file: File, extension: PackageInfo) {
         check(isPackageAnExtension(extension)) { "${extension.packageName} isn't an extension" }
         val currentExtension = getExtensionPackageInfoFromPkgName(context, extension.packageName)
@@ -301,19 +315,29 @@ internal object ExtensionLoader {
         applyContentWarningsToInstalled: Boolean,
         alreadyLoaded: Extension.Loaded? = null,
     ): Extension.Installed {
+        val pkgManager = context.packageManager
         val pkgInfo = extensionInfo.packageInfo
         val appInfo = pkgInfo.applicationInfo
         val metaData = appInfo?.metaData
         val pkgName = pkgInfo.packageName
 
-        val extName = metaData?.getString(METADATA_NAME) ?: pkgName
+        val extName = metaData?.getString(METADATA_NAME)
+            ?: appInfo?.let { pkgManager.getApplicationLabel(it).toString().substringAfter("Tachiyomi: ") }
+            ?: pkgName
         val versionName = pkgInfo.versionName
         val versionCode = PackageInfoCompat.getLongVersionCode(pkgInfo)
         val signatures = getSignatures(pkgInfo).orEmpty()
         val store = stores.firstOrNull { it.signingKey in signatures }
-        val contentWarning = when (metaData?.getInt(METADATA_CONTENT_WARNING)) {
-            1 -> ContentWarning.MIXED
-            2 -> ContentWarning.NSFW
+        val contentWarning = when {
+            metaData == null -> ContentWarning.SAFE
+            metaData.containsKey(METADATA_CONTENT_WARNING) -> {
+                when (metaData.getInt(METADATA_CONTENT_WARNING)) {
+                    1 -> ContentWarning.MIXED
+                    2 -> ContentWarning.NSFW
+                    else -> ContentWarning.SAFE
+                }
+            }
+            metaData.getInt(METADATA_NSFW) == 1 -> ContentWarning.NSFW
             else -> ContentWarning.SAFE
         }
 
@@ -348,6 +372,7 @@ internal object ExtensionLoader {
             .takeUnless { it == 0.0f }
             ?.toString()
             ?.toDouble()
+            ?: versionName.substringBeforeLast('.').toDoubleOrNull()
         if (libVersion == null || libVersion !in SUPPORTED_LIB_VERSIONS) {
             logcat(LogPriority.WARN) {
                 "Lib version is $libVersion, while only version(s) ${SUPPORTED_LIB_VERSIONS.joinToString()} are supported"
@@ -416,7 +441,7 @@ internal object ExtensionLoader {
                 }
             }
 
-        val langs = sources.map { it.legacyLang }.toSet()
+        val langs = sources.map { it.lang }.toSet()
         val lang = when (langs.size) {
             0 -> ""
             1 -> langs.first()

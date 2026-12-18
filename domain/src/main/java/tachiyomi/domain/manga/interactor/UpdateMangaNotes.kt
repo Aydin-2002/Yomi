@@ -9,7 +9,6 @@ class UpdateMangaNotes(
     private val mangaRepository: MangaRepository,
 ) {
 
-    @IgnorableReturnValue
     suspend operator fun invoke(mangaId: Long, notes: String): Boolean {
         return mangaRepository.update(
             MangaUpdate(mangaId) {

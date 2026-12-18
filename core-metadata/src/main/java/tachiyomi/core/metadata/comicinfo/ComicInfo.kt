@@ -13,16 +13,13 @@ fun SManga.getComicInfo() = ComicInfo(
     summary = description?.let { ComicInfo.Summary(it) },
     writer = author?.let { ComicInfo.Writer(it) },
     penciller = artist?.let { ComicInfo.Penciller(it) },
-    genre = genres.joinToString().ifEmpty { null }?.let { ComicInfo.Genre(it) },
+    genre = genre?.let { ComicInfo.Genre(it) },
     publishingStatus = ComicInfo.PublishingStatusTachiyomi(
         ComicInfoPublishingStatus.toComicInfoValue(status.toLong()),
     ),
     title = null,
     number = null,
-    volume = null,
     web = null,
-    languageISO = language?.let { ComicInfo.LanguageISO(it) },
-    manga = readingMode?.toComicInfoManga(),
     translator = null,
     inker = null,
     colorist = null,
@@ -46,12 +43,10 @@ fun SManga.copyFromComicInfo(comicInfo: ComicInfo) {
         comicInfo.tags?.value,
         comicInfo.categories?.value,
     )
-        .flatMap { it.split(", ") }
-        .map { it.trim() }
-        .filter { it.isNotEmpty() }
         .distinct()
+        .joinToString(", ") { it.trim() }
         .takeIf { it.isNotEmpty() }
-        ?.let { genres = it }
+        ?.let { genre = it }
 
     listOfNotNull(
         comicInfo.penciller?.value,
@@ -66,23 +61,8 @@ fun SManga.copyFromComicInfo(comicInfo: ComicInfo) {
         .takeIf { it.isNotEmpty() }
         ?.let { artist = it }
 
-    comicInfo.languageISO?.value?.trim()?.takeIf { it.isNotEmpty() }?.let { language = it }
-    comicInfo.manga?.toReadingMode()?.let { readingMode = it }
-
     status = ComicInfoPublishingStatus.toSMangaValue(comicInfo.publishingStatus?.value)
 }
-
-/** Only right to left has a value of its own; "Yes" says the entry is manga without telling its direction. */
-fun ComicInfo.Manga.toReadingMode(): SManga.ReadingMode? =
-    SManga.ReadingMode.RightToLeft.takeIf { value == COMIC_INFO_MANGA_RIGHT_TO_LEFT }
-
-fun SManga.ReadingMode.toComicInfoManga(): ComicInfo.Manga? =
-    ComicInfo.Manga(COMIC_INFO_MANGA_RIGHT_TO_LEFT).takeIf { this == SManga.ReadingMode.RightToLeft }
-
-private const val COMIC_INFO_MANGA_RIGHT_TO_LEFT = "YesAndRightToLeft"
-
-fun ComicInfo.Translator.toScanlators(): List<String> =
-    value.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 
 // https://anansi-project.github.io/docs/comicinfo/schemas/v2.0
 @Suppress("UNUSED")
@@ -92,7 +72,6 @@ data class ComicInfo(
     val title: Title?,
     val series: Series?,
     val number: Number?,
-    val volume: Volume?,
     val summary: Summary?,
     val writer: Writer?,
     val penciller: Penciller?,
@@ -104,8 +83,6 @@ data class ComicInfo(
     val genre: Genre?,
     val tags: Tags?,
     val web: Web?,
-    val languageISO: LanguageISO?,
-    val manga: Manga?,
     val year: Year?,
     val month: Month?,
     val day: Day?,
@@ -132,11 +109,6 @@ data class ComicInfo(
     @Serializable
     @XmlSerialName("Number", "", "")
     data class Number(@XmlValue(true) val value: String = "")
-
-    // An integer in the spec, read as text so a volume like 1.5 doesn't fail the whole file
-    @Serializable
-    @XmlSerialName("Volume", "", "")
-    data class Volume(@XmlValue(true) val value: String = "")
 
     @Serializable
     @XmlSerialName("Summary", "", "")
@@ -183,14 +155,6 @@ data class ComicInfo(
     data class Web(@XmlValue(true) val value: String = "")
 
     @Serializable
-    @XmlSerialName("LanguageISO", "", "")
-    data class LanguageISO(@XmlValue(true) val value: String = "")
-
-    @Serializable
-    @XmlSerialName("Manga", "", "")
-    data class Manga(@XmlValue(true) val value: String = "")
-
-    @Serializable
     @XmlSerialName("Year", "", "")
     data class Year(@XmlValue(true) val value: Int = -1)
 
@@ -226,8 +190,6 @@ enum class ComicInfoPublishingStatus(
     PUBLISHING_FINISHED("Publishing finished", SManga.PUBLISHING_FINISHED),
     CANCELLED("Cancelled", SManga.CANCELLED),
     ON_HIATUS("On hiatus", SManga.ON_HIATUS),
-    DROPPED("Dropped", SManga.DROPPED),
-    UPCOMING("Upcoming", SManga.UPCOMING),
     UNKNOWN("Unknown", SManga.UNKNOWN),
     ;
 

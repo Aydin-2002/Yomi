@@ -150,7 +150,7 @@ class DownloadPendingDeleter(
         id = id,
         url = url,
         name = name,
-        scanlators = listOfNotNull(scanlator),
+        scanlator = scanlator,
     )
 
     /**

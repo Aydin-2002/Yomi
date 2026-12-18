@@ -1,3 +1,4 @@
+// Modified for Yomi.
 package eu.kanade.tachiyomi.extension.util
 
 import android.content.Context
@@ -14,7 +15,6 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.await
 import eu.kanade.tachiyomi.util.storage.getUriCompat
 import eu.kanade.tachiyomi.util.system.isPackageInstalled
-import eu.kanade.tachiyomi.util.system.startActivityOrToast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -62,6 +62,7 @@ class ExtensionInstaller(
     fun downloadAndInstall(
         extension: Extension.Available,
         isUpdateForPrivatelyInstalled: Boolean = false,
+        privateOnly: Boolean = false,
     ): Flow<InstallStep> {
         val downloadId = extension.pkgName.hashCode().toLong()
         cancelInstall(extension.pkgName)
@@ -98,11 +99,17 @@ class ExtensionInstaller(
 
                 ensureActive()
                 step.value = InstallStep.Installing
-                installApk(downloadId, tmpFile, packageInfo, isUpdateForPrivatelyInstalled)
+                if (privateOnly) {
+                    check(packageInfo.packageName == extension.pkgName)
+                    check(ExtensionLoader.getExtensionPackageInfoFromPkgName(context, extension.pkgName) == null)
+                }
+                installApk(downloadId, tmpFile, packageInfo, isUpdateForPrivatelyInstalled || privateOnly)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 logcat(LogPriority.INFO, e)
                 step.value = InstallStep.Error
+            } finally {
+                if (privateOnly) tmpFile.delete()
             }
         }
 
@@ -190,7 +197,7 @@ class ExtensionInstaller(
             @Suppress("DEPRECATION")
             val intent = Intent(Intent.ACTION_UNINSTALL_PACKAGE, "package:$pkgName".toUri())
                 .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivityOrToast(intent)
+            context.startActivity(intent)
         } else {
             ExtensionLoader.uninstallPrivateExtension(context, pkgName)
             ExtensionInstallReceiver.notifyRemoved(context, pkgName)

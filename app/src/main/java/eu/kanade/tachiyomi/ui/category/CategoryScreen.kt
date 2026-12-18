@@ -6,70 +6,75 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.util.fastMap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cafe.adriel.voyager.navigator.LocalNavigator
+import cafe.adriel.voyager.navigator.currentOrThrow
 import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.presentation.category.CategoryScreen
 import eu.kanade.presentation.category.components.CategoryCreateDialog
 import eu.kanade.presentation.category.components.CategoryDeleteDialog
 import eu.kanade.presentation.category.components.CategoryRenameDialog
+import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.flow.collectLatest
-import mihon.core.navigation.LocalNavigator
 import tachiyomi.presentation.core.screens.LoadingScreen
 
-@Composable
-fun CategoryScreen() {
-    val context = LocalContext.current
-    val navigator = LocalNavigator.current
-    val viewModel = metroViewModel<CategoryViewModel>()
+class CategoryScreen : Screen() {
 
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    @Composable
+    override fun Content() {
+        val context = LocalContext.current
+        val navigator = LocalNavigator.currentOrThrow
+        val viewModel = metroViewModel<CategoryViewModel>()
 
-    if (state is CategoryScreenState.Loading) {
-        LoadingScreen()
-        return
-    }
+        val state by viewModel.state.collectAsStateWithLifecycle()
 
-    val successState = state as CategoryScreenState.Success
-
-    CategoryScreen(
-        state = successState,
-        onClickCreate = { viewModel.showDialog(CategoryDialog.Create) },
-        onClickRename = { viewModel.showDialog(CategoryDialog.Rename(it)) },
-        onClickDelete = { viewModel.showDialog(CategoryDialog.Delete(it)) },
-        onChangeOrder = viewModel::changeOrder,
-        navigateUp = navigator::pop,
-    )
-
-    when (val dialog = successState.dialog) {
-        null -> {}
-        CategoryDialog.Create -> {
-            CategoryCreateDialog(
-                onDismissRequest = viewModel::dismissDialog,
-                onCreate = viewModel::createCategory,
-                categories = successState.categories.fastMap { it.name },
-            )
+        if (state is CategoryScreenState.Loading) {
+            LoadingScreen()
+            return
         }
-        is CategoryDialog.Rename -> {
-            CategoryRenameDialog(
-                onDismissRequest = viewModel::dismissDialog,
-                onRename = { viewModel.renameCategory(dialog.category, it) },
-                categories = successState.categories.fastMap { it.name },
-                category = dialog.category.name,
-            )
-        }
-        is CategoryDialog.Delete -> {
-            CategoryDeleteDialog(
-                onDismissRequest = viewModel::dismissDialog,
-                onDelete = { viewModel.deleteCategory(dialog.category.id) },
-                category = dialog.category.name,
-            )
-        }
-    }
 
-    LaunchedEffect(Unit) {
-        viewModel.events.collectLatest { event ->
-            if (event is CategoryEvent.LocalizedMessage) {
-                context.toast(event.stringRes)
+        val successState = state as CategoryScreenState.Success
+
+        CategoryScreen(
+            state = successState,
+            onClickCreate = { viewModel.showDialog(CategoryDialog.Create) },
+            onClickRename = { viewModel.showDialog(CategoryDialog.Rename(it)) },
+            onClickDelete = { viewModel.showDialog(CategoryDialog.Delete(it)) },
+            onChangeOrder = viewModel::changeOrder,
+            navigateUp = navigator::pop,
+        )
+
+        when (val dialog = successState.dialog) {
+            null -> {}
+            CategoryDialog.Create -> {
+                CategoryCreateDialog(
+                    onDismissRequest = viewModel::dismissDialog,
+                    onCreate = viewModel::createCategory,
+                    categories = successState.categories.fastMap { it.name },
+                )
+            }
+            is CategoryDialog.Rename -> {
+                CategoryRenameDialog(
+                    onDismissRequest = viewModel::dismissDialog,
+                    onRename = { viewModel.renameCategory(dialog.category, it) },
+                    categories = successState.categories.fastMap { it.name },
+                    category = dialog.category.name,
+                )
+            }
+            is CategoryDialog.Delete -> {
+                CategoryDeleteDialog(
+                    onDismissRequest = viewModel::dismissDialog,
+                    onDelete = { viewModel.deleteCategory(dialog.category.id) },
+                    category = dialog.category.name,
+                )
+            }
+        }
+
+        LaunchedEffect(Unit) {
+            viewModel.events.collectLatest { event ->
+                if (event is CategoryEvent.LocalizedMessage) {
+                    context.toast(event.stringRes)
+                }
             }
         }
     }

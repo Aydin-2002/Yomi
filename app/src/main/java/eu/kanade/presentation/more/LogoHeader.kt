@@ -1,5 +1,9 @@
+// Modified for Yomi.
 package eu.kanade.presentation.more
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -7,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,10 +29,12 @@ fun LogoHeader(
         Icon(
             painter = painterResource(R.drawable.ic_mihon),
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurface,
+            tint = Color.White,
             modifier = Modifier
                 .padding(iconPadding)
-                .size(64.dp),
+                .size(76.dp)
+                .background(Color(0xFFCC242B), CircleShape)
+                .padding(15.dp),
         )
 
         HorizontalDivider()

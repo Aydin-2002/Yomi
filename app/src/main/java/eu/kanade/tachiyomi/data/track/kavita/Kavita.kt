@@ -1,34 +1,22 @@
 package eu.kanade.tachiyomi.data.track.kavita
 
 import dev.icerock.moko.resources.StringResource
-import dev.zacsweers.metro.AppScope
-import dev.zacsweers.metro.Inject
-import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.BaseTracker
 import eu.kanade.tachiyomi.data.track.EnhancedTracker
-import eu.kanade.tachiyomi.data.track.TrackerDependencies
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.sourcePreferences
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
 import java.security.MessageDigest
 import tachiyomi.domain.track.model.Track as DomainTrack
 
-@Inject
-@SingleIn(AppScope::class)
-class Kavita(
-    dependencies: TrackerDependencies,
-    private val json: Json,
-    private val sourceManager: Lazy<SourceManager>,
-) : BaseTracker(8L, "Kavita", dependencies),
-    EnhancedTracker {
+class Kavita(id: Long) : BaseTracker(id, "Kavita"), EnhancedTracker {
 
     companion object {
         const val UNREAD = 1L
@@ -39,7 +27,9 @@ class Kavita(
     var authentications: OAuth? = null
 
     private val interceptor by lazy { KavitaInterceptor(this) }
-    val api by lazy { KavitaApi(id, client, interceptor, json) }
+    val api by lazy { KavitaApi(id, client, interceptor) }
+
+    private val sourceManager: SourceManager by lazy { appGraph.sourceManager }
 
     override fun getLogo(): Int = R.drawable.brand_kavita
 
@@ -100,11 +90,7 @@ class Kavita(
         saveCredentials("user", "pass")
     }
 
-    override fun getAcceptedSources() = listOf(
-        7266875667263635239L, // Kavita (1)
-        3764816291200082561L, // Kavita (2)
-        778637366235559582L, // Kavita (3)
-    )
+    override fun getAcceptedSources() = listOf("eu.kanade.tachiyomi.extension.all.kavita.Kavita")
 
     override suspend fun match(manga: Manga): TrackSearch? =
         try {
@@ -123,8 +109,8 @@ class Kavita(
             null
         }
 
-    fun loadOAuth(apiUrl: String) {
-        val oauth = authentications ?: OAuth()
+    fun loadOAuth() {
+        val oauth = OAuth()
         for (id in 1..3) {
             val authentication = oauth.authentications[id - 1]
             val sourceId by lazy {
@@ -133,8 +119,8 @@ class Kavita(
                 (0..7).map { bytes[it].toLong() and 0xff shl 8 * (7 - it) }
                     .reduce(Long::or) and Long.MAX_VALUE
             }
-            val source = runBlocking { sourceManager.value.get(sourceId) } as? ConfigurableSource ?: continue
-            val preferences = source.sourcePreferences()
+            val preferences = runBlocking { sourceManager.get(sourceId) as ConfigurableSource }
+                .sourcePreferences()
 
             val prefApiUrl = preferences.getString("APIURL", "")
             val prefApiKey = preferences.getString("APIKEY", "")
@@ -142,7 +128,6 @@ class Kavita(
                 // Source not configured. Skip
                 continue
             }
-            if (prefApiUrl != apiUrl) continue
 
             val token = api.getNewToken(apiUrl = prefApiUrl, apiKey = prefApiKey)
             if (token.isNullOrEmpty()) {
@@ -150,8 +135,8 @@ class Kavita(
                 continue
             }
 
-            authentication.jwtToken = token
             authentication.apiUrl = prefApiUrl
+            authentication.jwtToken = token
         }
         authentications = oauth
     }

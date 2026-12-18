@@ -89,8 +89,6 @@ class BackupNotifier(
         }
     }
 
-    @Synchronized
-    @IgnorableReturnValue
     fun showRestoreProgress(
         content: String = "",
         progress: Int = 0,

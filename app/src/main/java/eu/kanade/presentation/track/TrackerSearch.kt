@@ -215,7 +215,7 @@ fun TrackerSearch(
                     ) {
                         items(
                             items = availableTracks,
-                            key = { it.remote_id },
+                            key = { it.hashCode() },
                         ) {
                             SearchResultItem(
                                 trackSearch = it,

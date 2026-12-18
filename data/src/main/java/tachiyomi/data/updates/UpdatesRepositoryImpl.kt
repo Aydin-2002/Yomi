@@ -10,7 +10,6 @@ import kotlinx.coroutines.flow.Flow
 import tachiyomi.core.common.util.lang.toLong
 import tachiyomi.data.Database
 import tachiyomi.data.subscribeToList
-import tachiyomi.domain.chapter.model.toScanlator
 import tachiyomi.domain.manga.model.MangaCover
 import tachiyomi.domain.updates.model.UpdatesWithRelations
 import tachiyomi.domain.updates.repository.UpdatesRepository
@@ -88,7 +87,7 @@ class UpdatesRepositoryImpl(
         mangaTitle: String,
         chapterId: Long,
         chapterName: String,
-        scanlators: List<String>,
+        scanlator: String?,
         chapterUrl: String,
         read: Boolean,
         bookmark: Boolean,
@@ -105,7 +104,7 @@ class UpdatesRepositoryImpl(
         mangaTitle = mangaTitle,
         chapterId = chapterId,
         chapterName = chapterName,
-        scanlator = scanlators.toScanlator(),
+        scanlator = scanlator,
         chapterUrl = chapterUrl,
         read = read,
         bookmark = bookmark,

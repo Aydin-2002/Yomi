@@ -32,8 +32,6 @@ class PackageInstallerInstaller(private val service: Service) : Installer(servic
 
     private val packageActionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            val reportedSessionId = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
-            if (reportedSessionId != -1 && reportedSessionId != activeSession?.second) return
             val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
             when (status) {
                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
@@ -56,9 +54,6 @@ class PackageInstallerInstaller(private val service: Service) : Installer(servic
                         logcat(LogPriority.INFO) {
                             "The system installer asked for an action it didn't provide: $intent"
                         }
-                        activeSession?.let { (_, sessionId) ->
-                            val _ = runCatching { packageInstaller.abandonSession(sessionId) }
-                        }
                         continueQueue(InstallStep.Error)
                         return
                     }
@@ -69,7 +64,7 @@ class PackageInstallerInstaller(private val service: Service) : Installer(servic
                         // Some devices have the system installer's confirmation screen disabled or removed
                         logcat(LogPriority.WARN, e) { "Nothing can confirm the install" }
                         activeSession?.let { (_, sessionId) ->
-                            val _ = runCatching { packageInstaller.abandonSession(sessionId) }
+                            runCatching { packageInstaller.abandonSession(sessionId) }
                         }
                         continueQueue(InstallStep.Error)
                     }
@@ -132,7 +127,7 @@ class PackageInstallerInstaller(private val service: Service) : Installer(servic
                 logcat(LogPriority.INFO, e) { "Failed to install extension ${entry.downloadId} ${entry.uri}" }
                 activeSession?.let { (_, sessionId) ->
                     // Already abandoned when the entry was cancelled mid-copy
-                    val _ = runCatching { packageInstaller.abandonSession(sessionId) }
+                    runCatching { packageInstaller.abandonSession(sessionId) }
                 }
                 if (getActiveEntry() == entry) continueQueue(InstallStep.Error)
             }
