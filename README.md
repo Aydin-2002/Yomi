@@ -1,86 +1,39 @@
-<div align="center">
+# Yomi 1.0.0
 
-<a href="https://mihon.app">
-    <img src="./.github/assets/logo.png" alt="Mihon logo" title="Mihon logo" width="80"/>
-</a>
+Yomi is an unofficial fork of [Mihon 0.21.3](https://github.com/mihonapp/mihon/tree/v0.21.3).
+It uses the original reader and source APIs and adds extension management in English.
+Credit to the Mihon and Tachiyomi contributors. The upstream [Apache 2.0 license](LICENSE) is retained.
+No endorsement by Mihon is implied. The Android package is `app.yomi`.
+The release name is independent from the internal migration number, which starts after upstream version code 39.
+Upstream app updating and Firebase telemetry are disabled. The extension stores still supply updates.
 
-# Mihon [App](#)
+## Browse → Extensions
 
-### Full-featured reader
-Discover and read manga, webtoons, comics, and more – easier than ever on your Android device.
+* Add your extension repository and choose languages and content filters first. **Install All** queues the next 50, 100, 200, 500 or all eligible packages in alphabetical order. Each signed package is installed once, privately inside Yomi. Changing the manual installer does not change batch installs. Private installs disappear if you clear Yomi's data or uninstall Yomi. Link handling may differ from Android package installs.
+* A previously auto-removed package is skipped until a newer version appears under the same signing key. Manual installation remains available. Conflicting store keys require manual choice.
+* **Trust All** lists installed, signed packages still awaiting trust and applies trust only on confirmation. Repository signature checks remain in place.
+* The lock applies to a whole extension, independently of the source pin. Locking skips health checks and automatic removal. Updating preserves the lock and invalidates the previous result.
 
-[![Discord server](https://img.shields.io/discord/1195734228319617024.svg?label=&labelColor=6A7EC2&color=7389D8&logo=discord&logoColor=FFFFFF)](https://discord.gg/mihon)
-[![GitHub downloads](https://img.shields.io/github/downloads/mihonapp/mihon/total?label=downloads&labelColor=27303D&color=0D1117&logo=github&logoColor=FFFFFF&style=flat)](https://mihon.app/download)
+## Pulse icon → Health Checker
 
-[![CI](https://img.shields.io/github/actions/workflow/status/mihonapp/mihon/build.yml?labelColor=27303D)](https://github.com/mihonapp/mihon/actions/workflows/build_push.yml)
-[![License: Apache-2.0](https://img.shields.io/github/license/mihonapp/mihon?labelColor=27303D&color=0877d2)](/LICENSE)
-[![Translation status](https://img.shields.io/weblate/progress/mihon?labelColor=27303D&color=946300)](https://hosted.weblate.org/engage/mihon/)
+Start checks all active sources on the first run. Subsequent choices include unchecked, failed and Cloudflare. Results are saved locally after each completed extension. Pause blocks new steps. Stop keeps completed results. After network loss, restart manually with Check unchecked. An interrupted attempt is not a failure. The seven filters and per-row details are available under Health results. Retry on a single row never enables deletion.
 
-## Download
+The queue defaults to three concurrent extensions (1–5), one check per source host, 15 seconds per catalog/details/pages step, 30 seconds for an image and a five-second retry delay. A source may internally perform more than one HTTP request. Time limits depend on extensions cooperating with cancellation. Private results and locks are separate from regular library backups.
 
-[![Mihon Stable](https://img.shields.io/github/release/mihonapp/mihon.svg?maxAge=3600&label=Stable&labelColor=06599d&color=043b69)](https://mihon.app/download)
-[![Mihon Beta](https://img.shields.io/github/v/release/mihonapp/mihon-preview.svg?maxAge=3600&label=Beta&labelColor=2c2c47&color=1c1c39)](https://mihon.app/download)
+The probe uses Popular with Latest fallback, a sample title, details and chapters, an early chapter where available, and one real page downloaded to a temporary file and decoded by Yomi's image loader. It never uses global text search or opens a chapter in the reader. A pass means one sample decoded. It cannot certify every chapter or tell error artwork from a manga page.
 
-*Requires Android 8.0 or higher.*
+Active All and English sources have priority. Any pass keeps the extension. Disabled sources are ignored. An extension without active sources is kept. A detected Cloudflare challenge is orange. Rate limits and unsupported checks are skipped. Login/payment failures can count toward failure. Repeated failures pause the queue for review.
 
-## Features
+**Automatic removal is off by default.** It only affects private installs. All active sources must fail three attempts each. Library membership is not protection. Lock sources you depend on, especially if they require a VPN. Source servers and network conditions can change between runs.
 
-<div align="left">
+## Build and maintenance
 
-* Local reading of content.
-* A configurable reader with multiple viewers, reading directions and other settings.
-* Tracker support: [MangaBaka](https://mangabaka.org), [MyAnimeList](https://myanimelist.net/), [AniList](https://anilist.co/), [Kitsu](https://kitsu.app/), [MangaUpdates](https://mangaupdates.com), [Shikimori](https://shikimori.one), [Bangumi](https://bgm.tv/), and [Hikka](https://hikka.io/) support.
-* Categories to organize your library.
-* Light and dark themes.
-* Schedule updating your library for new chapters.
-* Create backups locally to read offline or to your desired cloud service.
-* Plus much more...
+Use JDK 21, the included Gradle wrapper, Android SDK platform 37.2 and the Android build tools. Use `:app:assembleRelease`. On Windows in paths containing an ampersand, launch Gradle directly from PowerShell:
 
-</div>
+```powershell
+& "$env:JAVA_HOME\bin\java.exe" -jar .\gradle\wrapper\gradle-wrapper.jar :app:assembleRelease --max-workers=3
+```
 
-## Contributing
+The upstream Gradle configuration falls back to local development signing when no private signing configuration is provided. Keep a consistent signing key for future updates. Do not commit keys or passwords.
 
-[Code of conduct](./CODE_OF_CONDUCT.md) · [Contributing guide](./CONTRIBUTING.md)
-
-Pull requests are welcome. For major changes, please open an issue first to discuss what you would like to change.
-
-Before reporting a new issue, take a look at the [FAQ](https://mihon.app/docs/faq/general), the [changelog](https://mihon.app/changelogs/) and the already opened [issues](https://github.com/mihonapp/mihon/issues); if you got any questions, join our [Discord server](https://discord.gg/mihon).
-
-
-### Repositories
-
-[![mihonapp/website - GitHub](https://github-stats-extended.vercel.app/api/pin/?username=mihonapp&repo=website&bg_color=161B22&text_color=c9d1d9&title_color=0877d2&icon_color=0877d2&border_radius=8&hide_border=true&description_lines_count=2)](https://github.com/mihonapp/website/)
-[![mihonapp/bitmap.kt - GitHub](https://github-stats-extended.vercel.app/api/pin/?username=mihonapp&repo=bitmap.kt&bg_color=161B22&text_color=c9d1d9&title_color=0877d2&icon_color=0877d2&border_radius=8&hide_border=true&description_lines_count=2)](https://github.com/mihonapp/bitmap.kt/)
-
-### Credits
-
-Thank you to all the people who have contributed!
-
-<a href="https://github.com/mihonapp/mihon/graphs/contributors">
-    <img src="https://contrib.rocks/image?repo=mihonapp/mihon" alt="Mihon app contributors" title="Mihon app contributors" width="800"/>
-</a>
-
-### Disclaimer
-
-The developer(s) of this application does not have any affiliation with the content providers available, and this application hosts zero content.
-
-### License
-
-<pre>
-Copyright © 2015 Javier Tomás
-Copyright © 2024 Mihon Open Source Project
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-</pre>
-
-</div>
+The feature code lives under [app/yomi](app/src/main/java/app/yomi). Small integration changes in the original modules are marked with "Modified for Yomi". The original sources remain in the sibling mihon-0.21.3 directory on the development machine.
