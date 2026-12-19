@@ -29,10 +29,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.Navigator
+import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.extension.model.Extension
+import kotlinx.coroutines.flow.update
 import mihon.app.di.appGraph
 
 internal data class Tools(val button: @Composable () -> Unit, val menu: List<AppBar.AppBarAction>)
@@ -126,7 +129,10 @@ internal fun extensionTools(nav: Navigator): Tools {
         menu = listOf(
             AppBar.OverflowAction(if (batch.busy) "View progress" else "Install All") { open("install") },
             AppBar.OverflowAction("Trust All") { open("trust") },
-            AppBar.OverflowAction("Health results") { nav.push(HealthScreen()) },
+            AppBar.OverflowAction("Health results") {
+                store.batch.update { if (it.busy || it.offline) it else Batch() }
+                nav.push(HealthScreen())
+            },
             AppBar.OverflowAction("Health settings") { dialog = "settings" },
         ),
     )
@@ -189,12 +195,17 @@ internal fun StartDialog(store: HealthStore, close: () -> Unit, start: (Mode, Bo
 
 @Composable
 internal fun SettingsDialog(store: HealthStore, close: () -> Unit) {
+    val navigator = LocalNavigator.currentOrThrow
     var s by remember { mutableStateOf(store.settings) }
     AlertDialog(
         onDismissRequest = close,
         title = { Text("Health settings") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                TextButton(onClick = {
+                    close()
+                    navigator.push(HistoryScreen())
+                }) { Text("History") }
                 NumberRow("Concurrent sources", s.parallel, 1..5, 1) { s = s.copy(parallel = it) }
                 NumberRow("Step timeout (s)", s.stage, 5..60, 5) { s = s.copy(stage = it) }
                 NumberRow("Image timeout (s)", s.image, 10..120, 5) { s = s.copy(image = it) }

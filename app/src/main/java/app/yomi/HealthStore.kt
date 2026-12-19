@@ -53,6 +53,7 @@ internal data class Batch(
     val offline: Boolean = false,
     val finished: Boolean = false,
     val running: Map<String, Check> = emptyMap(),
+    val queue: Map<String, String> = emptyMap(),
     val results: Map<String, Status> = emptyMap(),
     val failedInstalls: List<String> = emptyList(),
 )
@@ -75,6 +76,7 @@ internal fun Context.active(ext: Extension.Loaded): List<Source> {
 // Persist final results only. Interrupted checks never become failed checks.
 internal class HealthStore private constructor(context: Context) {
     private val prefs = context.getSharedPreferences("yomi.health.v1", Context.MODE_PRIVATE)
+    val history = CheckHistory(context)
     val revision = MutableStateFlow(0L)
     val batch = MutableStateFlow(Batch())
     val locked = MutableStateFlow(prefs.getStringSet("locks", emptySet()).orEmpty().toSet())

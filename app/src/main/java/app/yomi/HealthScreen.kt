@@ -66,7 +66,7 @@ import mihon.app.di.appGraph
 }
 
 @Composable
-private fun Dot(status: Status) {
+internal fun Dot(status: Status) {
     Box(Modifier.size(9.dp).background(color(status), CircleShape))
 }
 
@@ -145,14 +145,21 @@ private enum class Filter(val label: String) {
             }
             Entry(ext.pkgName, ext.name, ext, saved, ext.pkgName in locks)
         }
-        (
-            rows + store.removed().filterKeys { it !in installed }.map { (id, name) ->
-                Entry(id, name, null, Check(Status.REMOVED), false)
-            }
-            ).sortedBy { it.name.lowercase() }
+        rows.sortedBy { it.name.lowercase() }
     }
-    return remember(base, b.running) {
-        base.map { e -> b.running[e.id]?.let { e.copy(check = it) } ?: e }
+    return remember(base, b.queue, b.running, b.results, b.busy, b.finished, b.mode) {
+        if (b.mode == Mode.INSTALL) return@remember base
+        if (b.queue.isEmpty()) return@remember if (b.busy || b.finished) emptyList() else base
+        val installed = base.associateBy { it.id }
+        b.queue.map { (id, name) ->
+            val entry = installed[id]
+            val check = b.running[id] ?: when (val status = b.results[id]) {
+                null -> Check()
+                Status.REMOVED -> Check(Status.REMOVED)
+                else -> entry?.check?.takeIf { it.status == status } ?: Check(status)
+            }
+            Entry(id, name, entry?.ext, check, entry?.locked == true)
+        }
     }
 }
 
@@ -163,7 +170,7 @@ internal class HealthScreen : Screen() {
         val store = HealthStore.get(context)
         val b by store.batch.collectAsState()
         val rows = entryList(store, b)
-        var filter by remember { mutableStateOf(Filter.ALL) }
+        var filter by remember(b.mode, b.queue) { mutableStateOf(Filter.ALL) }
         var selection by remember { mutableStateOf<String?>(null) }
         var dialog by remember { mutableStateOf("") }
         val visible = remember(rows, filter) { rows.filter(filter::includes) }
@@ -171,7 +178,10 @@ internal class HealthScreen : Screen() {
             AppBar(
                 title = "Health Checker",
                 navigateUp = { nav.pop() },
-                actions = { TextButton(onClick = { dialog = "settings" }) { Text("Settings") } },
+                actions = {
+                    TextButton(onClick = { nav.push(HistoryScreen()) }) { Text("History") }
+                    TextButton(onClick = { dialog = "settings" }) { Text("Settings") }
+                },
             )
         }, bottomBar = {
             Surface(tonalElevation = 3.dp) {

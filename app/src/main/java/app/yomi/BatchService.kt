@@ -201,7 +201,9 @@ class BatchService : Service() {
             }
         }.sortedBy { it.name.lowercase() }
         val config = store.settings
-        store.batch.update { it.copy(total = queue.size) }
+        val names = queue.associate { it.pkgName to it.name }
+        val run = store.history.begin(mode, queue.size)
+        store.batch.update { it.copy(total = queue.size, queue = names) }
         val next = AtomicInteger()
         repeat(config.parallel.coerceIn(1, 5)) {
             launch {
@@ -254,13 +256,14 @@ class BatchService : Service() {
                             }
                             checkpoint()
                         }
-                        if (remove && result.status == Status.FAIL && checks.isNotEmpty() &&
+                        if (mode != Mode.ONE && remove && result.status == Status.FAIL && checks.isNotEmpty() &&
                             checks.all { it.status == Status.FAIL && it.attempt == 3 }
                         ) {
                             result = removeIfSafe(ext, result)
                         }
                         if (key !in store.locked.value || result.status == Status.REMOVED) store.record(ext, result)
                     }
+                    store.history.append(run, key, ext.name, result)
                     store.batch.update {
                         it.copy(
                             done = it.done + 1,
