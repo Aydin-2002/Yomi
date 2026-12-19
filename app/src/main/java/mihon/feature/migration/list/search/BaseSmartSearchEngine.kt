@@ -14,11 +14,18 @@ abstract class BaseSmartSearchEngine<T>(
 ) {
     private val normalizedLevenshtein = NormalizedLevenshtein()
 
+    fun titleScore(first: String, second: String): Double {
+        val left = cleanDeepSearchTitle(first).ifBlank { first.trim().lowercase(Locale.ROOT) }
+        val right = cleanDeepSearchTitle(second).ifBlank { second.trim().lowercase(Locale.ROOT) }
+        if (left.isBlank() || right.isBlank()) return 0.0
+        return normalizedLevenshtein.similarity(left, right)
+    }
+
     protected abstract fun getTitle(result: T): String
 
     protected suspend fun regularSearch(searchAction: SearchAction<T>, title: String): T? {
         return baseSearch(searchAction, listOf(title)) {
-            normalizedLevenshtein.similarity(title, getTitle(it))
+            titleScore(title, getTitle(it))
         }
     }
 

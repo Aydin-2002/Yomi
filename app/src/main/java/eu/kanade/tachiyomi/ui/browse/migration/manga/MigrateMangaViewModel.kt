@@ -82,6 +82,10 @@ class MigrateMangaViewModel(
         }
     }
 
+    fun selectAll() {
+        selection.value = state.value.titles.mapTo(linkedSetOf()) { it.id }
+    }
+
     fun clearSelection() {
         selection.update { emptySet() }
     }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SmallExtendedFloatingActionButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.animateFloatingActionButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -72,6 +73,16 @@ data class MigrateMangaScreen(
                             viewModel.clearSelection()
                         } else {
                             navigator.pop()
+                        }
+                    },
+                    actions = {
+                        if (!state.isEmpty) {
+                            val allSelected = state.titles.all { it.id in state.selection }
+                            TextButton(onClick = {
+                                if (allSelected) viewModel.clearSelection() else viewModel.selectAll()
+                            }) {
+                                Text(if (allSelected) "Clear all" else stringResource(MR.strings.action_select_all))
+                            }
                         }
                     },
                     scrollBehavior = scrollBehavior,

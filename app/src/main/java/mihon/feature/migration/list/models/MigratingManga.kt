@@ -16,6 +16,9 @@ class MigratingManga(
 ) {
     val migrationScope = CoroutineScope(parentContext + SupervisorJob() + Dispatchers.Default)
 
+    @Volatile
+    var manualSelection = false
+
     val searchResult = MutableStateFlow<SearchResult>(SearchResult.Searching)
 
     sealed interface SearchResult {

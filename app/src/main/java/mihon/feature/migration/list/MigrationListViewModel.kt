@@ -19,7 +19,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,6 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import mihon.domain.migration.usecases.MigrateMangaUseCase
 import mihon.domain.source.interactor.UpdateMangaFromRemote
@@ -43,6 +46,7 @@ import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
+import java.util.concurrent.atomic.AtomicInteger
 
 @AssistedInject
 class MigrationListViewModel(
@@ -132,7 +136,7 @@ class MigrationListViewModel(
             if (!currentCoroutineContext().isActive) break
             if (manga.manga.id !in state.value.mangaIds) continue
             if (manga.searchResult.value != SearchResult.Searching) continue
-            if (!manga.migrationScope.isActive) continue
+            if (!manga.migrationScope.isActive || manga.manualSelection) continue
 
             val result = try {
                 manga.migrationScope.async {
@@ -150,11 +154,7 @@ class MigrationListViewModel(
                             .mapNotNull { it.await() }
                             .maxByOrNull { it.second.latestChapter ?: 0.0 }
                     } else {
-                        sources.forEach { source ->
-                            val result = searchSource(manga.manga, source, deepSearchMode)
-                            if (result != null) return@async result
-                        }
-                        null
+                        quickMatch(manga.manga, sources, deepSearchMode)
                     }
                 }
                     .await()
@@ -162,7 +162,8 @@ class MigrationListViewModel(
                 continue
             }
 
-            if (result != null && result.first.thumbnailUrl == null) {
+            if (manga.manualSelection) continue
+            if (prioritizeByChapters && result != null && result.first.thumbnailUrl == null) {
                 try {
                     updateMangaFromRemote(result.first, fetchDetails = true, manualFetch = true).getOrThrow().manga
                 } catch (e: CancellationException) {
@@ -171,7 +172,11 @@ class MigrationListViewModel(
                 }
             }
 
-            manga.searchResult.value = result?.first?.toSuccessSearchResult() ?: SearchResult.NotFound
+            val outcome = result?.first?.toSuccessSearchResult() ?: SearchResult.NotFound
+            synchronized(manga) {
+                if (!manga.manualSelection) manga.searchResult.value = outcome
+            }
+            if (manga.manualSelection) continue
 
             if (result == null && hideUnmatched) {
                 removeManga(manga)
@@ -187,10 +192,53 @@ class MigrationListViewModel(
         }
     }
 
+    // Modified for Yomi. Race a small number of sources and stop on a usable match.
+    private suspend fun quickMatch(
+        manga: Manga,
+        sources: List<Source>,
+        deep: Boolean,
+    ): Pair<Manga, ChapterInfo>? = coroutineScope {
+        val candidates = sources.distinctBy { it.id }
+        if (candidates.isEmpty()) return@coroutineScope null
+        val next = AtomicInteger()
+        val replies = Channel<Pair<Manga, ChapterInfo>?>(3)
+        val workers = List(minOf(3, candidates.size)) {
+            launch {
+                while (isActive) {
+                    val source = candidates.getOrNull(next.getAndIncrement()) ?: break
+                    val match = withTimeoutOrNull(8_000L) {
+                        searchSource(manga, source, deep, quick = true)
+                    }
+                    replies.send(match)
+                }
+            }
+        }
+        var best: Pair<Manga, ChapterInfo>? = null
+        var score = 0.0
+        try {
+            withTimeoutOrNull(15_000L) {
+                for (i in candidates.indices) {
+                    val match = replies.receive() ?: continue
+                    val similarity = smartSearchEngine.titleScore(manga.title, match.first.title)
+                    if (similarity > score) {
+                        best = match
+                        score = similarity
+                    }
+                    if (score >= 0.85) break
+                }
+            }
+            best
+        } finally {
+            workers.forEach { it.cancel() }
+            replies.cancel()
+        }
+    }
+
     private suspend fun searchSource(
         manga: Manga,
         source: Source,
         deepSearchMode: Boolean,
+        quick: Boolean = false,
     ): Pair<Manga, ChapterInfo>? {
         return try {
             val searchResult = if (deepSearchMode) {
@@ -201,13 +249,19 @@ class MigrationListViewModel(
 
             if (searchResult == null || (searchResult.url == manga.url && source.id == manga.source)) return null
 
+            if (quick && smartSearchEngine.titleScore(manga.title, searchResult.title) < 0.65) return null
             val localManga = networkToLocalManga(searchResult)
             try {
                 updateMangaFromRemote(localManga, fetchChapters = true).getOrThrow()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                if (quick) return null
                 logcat(LogPriority.ERROR, e)
             }
-            localManga to getChapterInfo(localManga.id)
+            val chapters = getChapterInfo(localManga.id)
+            if (quick && chapters.chapterCount == 0) return null
+            localManga to chapters
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -232,6 +286,10 @@ class MigrationListViewModel(
 
     fun useMangaForMigration(current: Long, target: Long, onMissingChapters: () -> Unit) {
         val migratingManga = items.find { it.manga.id == current } ?: return
+        synchronized(migratingManga) {
+            migratingManga.manualSelection = true
+        }
+        migratingManga.migrationScope.coroutineContext[Job]?.cancelChildren()
         migratingManga.searchResult.value = SearchResult.Searching
         viewModelScope.launch(Dispatchers.IO) {
             val result = migratingManga.migrationScope.async {
@@ -247,6 +305,7 @@ class MigrationListViewModel(
 
             if (result == null) {
                 migratingManga.searchResult.value = SearchResult.NotFound
+                updateMigrationProgress()
                 withContext(Dispatchers.Main) { onMissingChapters() }
                 return@launch
             }
