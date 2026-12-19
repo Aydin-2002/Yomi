@@ -71,7 +71,7 @@ An extension may make multiple requests or take longer to cancel.
 ## Why Yomi exists
 
 I use Mihon and wanted a quicker way to check a long list of extensions on my own connection.
-I have no programming background, so I used ChatGPT (o3) to help develop the Yomi features.
+I have no programming background, so I used ChatGPT (Astra 6.3) to help develop the Yomi features.
 Keeping this work in a separate fork lets me test ideas without changing Mihon.
 Anyone interested is welcome to try it.
 
