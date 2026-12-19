@@ -74,8 +74,15 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "version=$version" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/yomi"
+          # Sign all CI test APKs with one temporary key, including outputs restored from Gradle cache.
+          key="$RUNNER_TEMP/yomi-test.jks"
+          keytool -genkeypair -keystore "$key" -storepass android -keypass android \
+            -alias yomi -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Yomi CI Test"
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          echo "signer=$signer" >> "$GITHUB_OUTPUT"
           for abi in arm64-v8a x86_64 universal; do
-            cp "app-$abi-release.apk" "$RUNNER_TEMP/yomi/Yomi-$version-$abi.apk"
+            "$signer" sign --ks "$key" --ks-pass pass:android --v4-signing-enabled false \
+              --out "$RUNNER_TEMP/yomi/Yomi-$version-$abi.apk" "app-$abi-release.apk"
           done
 
       - name: Upload arm64-v8a APK
@@ -122,15 +129,23 @@ jobs:
           set -euo pipefail
           ./gradlew :app:assembleRelease -Pdist=ci
           baseline="$RUNNER_TEMP/Yomi-1.1.0-universal.apk"
-          cp app/build/outputs/apk/release/app-universal-release.apk "$baseline"
-          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          signer="${{ steps.apks.outputs.signer }}"
+          "$signer" sign --ks "$RUNNER_TEMP/yomi-test.jks" --ks-pass pass:android --v4-signing-enabled false \
+            --out "$baseline" app/build/outputs/apk/release/app-universal-release.apk
           fingerprint() {
-            "$signer" verify --print-certs "$1" | awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}'
+            "$signer" verify --print-certs "$1" | awk '/certificate SHA-256 digest:/ &&!seen++ {print $NF}'
           }
           expected=$(fingerprint "$baseline")
-          test -n "$expected"
+          if [[ ! "$expected" =~ ^[0-9A-Fa-f]{64}$ ]]; then
+            echo "::error::Failed to read the test APK signing certificate"
+            exit 1
+          fi
           for apk in "$RUNNER_TEMP"/yomi/*.apk; do
-            test "$(fingerprint "$apk")" = "$expected"
+            if [[ "$(fingerprint "$apk")" != "$expected" ]]; then
+              echo "::error::Signature mismatch for $(basename "$apk")"
+              exit 1
+            fi
+            echo "Verified $(basename "$apk")"
           done
 
       - name: Upload 1.1.0 for update testing only
