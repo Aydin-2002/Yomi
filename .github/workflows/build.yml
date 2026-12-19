@@ -1,5 +1,6 @@
 name: Build & Test
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - '**'
@@ -64,28 +65,44 @@ jobs:
       - name: Build app
         run: ./gradlew assembleRelease -Pdist=ci
 
-      - name: Prepare Yomi APKs
+      - name: Sign and verify Yomi APKs
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         id: apks
         shell: bash
+        env:
+          YOMI_RELEASE_P12: ${{ secrets.YOMI_RELEASE_P12 }}
+          YOMI_RELEASE_PASSWORD: ${{ secrets.YOMI_RELEASE_PASSWORD }}
         run: |
           set -euo pipefail
+          umask 077
+          : "${YOMI_RELEASE_PASSWORD:?Yomi signing password is missing}"
+          key=$(mktemp "$RUNNER_TEMP/yomi-key.XXXXXXXX")
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s' "${YOMI_RELEASE_P12:?Yomi keystore is missing}" | base64 --decode > "$key"
+          unset YOMI_RELEASE_P12
+          expected=828fb9cbc03320c537b588cde1c174570df74905dcd3493162388df3bdc05e16
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
           cd app/build/outputs/apk/release
           version=$(jq -er '.elements[0].versionName' output-metadata.json)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "version=$version" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/yomi"
-          # Sign all CI test APKs with one temporary key, including outputs restored from Gradle cache.
-          key="$RUNNER_TEMP/yomi-test.jks"
-          keytool -genkeypair -keystore "$key" -storepass android -keypass android \
-            -alias yomi -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Yomi CI Test"
-          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-          echo "signer=$signer" >> "$GITHUB_OUTPUT"
           for abi in arm64-v8a x86_64 universal; do
-            "$signer" sign --ks "$key" --ks-pass pass:android --v4-signing-enabled false \
-              --out "$RUNNER_TEMP/yomi/Yomi-$version-$abi.apk" "app-$abi-release.apk"
+            output="$RUNNER_TEMP/yomi/Yomi-$version-$abi.apk"
+            "$signer" sign --ks "$key" --ks-type PKCS12 --ks-key-alias yomi \
+              --ks-pass env:YOMI_RELEASE_PASSWORD --key-pass env:YOMI_RELEASE_PASSWORD \
+              --v4-signing-enabled false --out "$output" "app-$abi-release.apk"
+            actual=$("$signer" verify --print-certs "$output" | awk '/certificate SHA-256 digest:/ {print tolower($NF)}')
+            if [[ "$actual" != "$expected" ]]; then
+              echo "::error::Unexpected signing certificate for $abi"
+              exit 1
+            fi
+            echo "Verified Yomi $version $abi release certificate $actual"
           done
 
+
       - name: Upload arm64-v8a APK
+        if: steps.apks.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Yomi-${{ steps.apks.outputs.version }}-arm64-v8a
@@ -93,6 +110,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload x86_64 APK
+        if: steps.apks.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Yomi-${{ steps.apks.outputs.version }}-x86_64
@@ -100,6 +118,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload universal APK
+        if: steps.apks.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Yomi-${{ steps.apks.outputs.version }}-universal
@@ -111,47 +130,3 @@ jobs:
         with:
           name: mapping-${{ github.sha }}
           path: app/build/outputs/mapping/release
-
-      # Build the previous version on the same runner so both test APKs share the same debug signature.
-      - name: Check out the update test baseline
-        if: github.event_name == 'push' && steps.apks.outputs.version == '1.2.0'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: 8e6942467584dcb394bff33243ecd461a14284eb
-          path: update-baseline
-          persist-credentials: false
-
-      - name: Build and verify the 1.1.0 update test APK
-        if: github.event_name == 'push' && steps.apks.outputs.version == '1.2.0'
-        working-directory: update-baseline
-        shell: bash
-        run: |
-          set -euo pipefail
-          ./gradlew :app:assembleRelease -Pdist=ci
-          baseline="$RUNNER_TEMP/Yomi-1.1.0-universal.apk"
-          signer="${{ steps.apks.outputs.signer }}"
-          "$signer" sign --ks "$RUNNER_TEMP/yomi-test.jks" --ks-pass pass:android --v4-signing-enabled false \
-            --out "$baseline" app/build/outputs/apk/release/app-universal-release.apk
-          fingerprint() {
-            "$signer" verify --print-certs "$1" | awk '/certificate SHA-256 digest:/ &&!seen++ {print $NF}'
-          }
-          expected=$(fingerprint "$baseline")
-          if [[ ! "$expected" =~ ^[0-9A-Fa-f]{64}$ ]]; then
-            echo "::error::Failed to read the test APK signing certificate"
-            exit 1
-          fi
-          for apk in "$RUNNER_TEMP"/yomi/*.apk; do
-            if [[ "$(fingerprint "$apk")" != "$expected" ]]; then
-              echo "::error::Signature mismatch for $(basename "$apk")"
-              exit 1
-            fi
-            echo "Verified $(basename "$apk")"
-          done
-
-      - name: Upload 1.1.0 for update testing only
-        if: github.event_name == 'push' && steps.apks.outputs.version == '1.2.0'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: Update-test-Yomi-1.1.0-universal
-          path: ${{ runner.temp }}/Yomi-1.1.0-universal.apk
-          if-no-files-found: error
