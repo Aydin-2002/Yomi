@@ -1,0 +1,64 @@
+name: Publish signed Yomi preview
+
+on:
+  workflow_run:
+    workflows: ["Build & Test"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: preview-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'Aydin-2002/Yomi' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.path == '.github/workflows/build.yml' &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify and publish three APKs as a pre-release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          expected=828fb9cbc03320c537b588cde1c174570df74905dcd3493162388df3bdc05e16
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          names=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/artifacts" --jq '.artifacts[].name')
+          version=$(sed -nE 's/^Yomi-([0-9]+\.[0-9]+\.[0-9]+)-universal$/\1/p' <<< "$names")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          work=$(mktemp -d)
+          cd "$work"
+          files=()
+          for abi in arm64-v8a x86_64 universal; do
+            name="Yomi-$version-$abi"
+            gh run download "$RUN_ID" --name "$name" --dir "$abi"
+            apk="$abi/$name.apk"
+            [[ -f "$apk" && ! -L "$apk" ]]
+            actual=$("$signer" verify --print-certs "$apk" | awk '/certificate SHA-256 digest:/ {print tolower($NF)}')
+            [[ "$actual" == "$expected" ]]
+            files+=("$apk")
+          done
+          tag="v$version-preview.$RUN_ID.$ATTEMPT"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Preview already exists for this build."
+            exit 0
+          fi
+          gh release create "$tag" "${files[@]}" --target "$COMMIT_SHA" --prerelease --latest=false \
+            --title "Yomi $version (Preview)" \
+            --notes "Signed Android build. Choose arm64-v8a for most phones, x86_64 for emulators, or universal.
+
+          [Build and verification](https://github.com/$GH_REPO/actions/runs/$RUN_ID)"
+
