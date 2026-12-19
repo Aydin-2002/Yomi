@@ -72,7 +72,9 @@ internal object ExtensionLoader {
         if (info.packageName != expected.pkgName ||
             PackageInfoCompat.getLongVersionCode(info) != expected.versionCode ||
             getSignatures(info) != expected.signatures
-        ) return false
+        ) {
+            return false
+        }
         return file.delete()
     }
 
