@@ -54,7 +54,8 @@ class AndroidSourceManager(
                     extensions.forEach { extension ->
                         extension.sources.forEach {
                             mutableMap[it.id] = it
-                            registerStubSource(StubSource.from(it))
+                            val stub = StubSource.from(it)
+                            if (stubSourcesMap[stub.id] != stub) registerStubSource(stub)
                         }
                     }
                     sourcesMapFlow.value = mutableMap
@@ -95,7 +96,7 @@ class AndroidSourceManager(
     }
 
     override suspend fun getStubSources(): List<StubSource> {
-        val onlineSourceIds = getOnlineSources().map { it.id }
+        val onlineSourceIds = getOnlineSources().mapTo(HashSet()) { it.id }
         return stubSourcesMap.values.filterNot { it.id in onlineSourceIds }
     }
 

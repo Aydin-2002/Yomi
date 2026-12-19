@@ -240,7 +240,7 @@ class BatchService : Service() {
                         ?: checks.firstOrNull { it.status == Status.CLOUDFLARE }
                         ?: checks.firstOrNull { it.status == Status.SKIP }
                         ?: checks.lastOrNull() ?: Check(Status.SKIP, "Locked or disabled")
-                    val current = manager.getLoadedExtensions().find { it.pkgName == key }
+                    val current = manager.getLoadedExtension(key)
                     var result = verdict.copy(trace = checks.joinToString("\n") { it.trace })
                     if (current == null || current.versionCode != ext.versionCode ||
                         current.signatures != ext.signatures ||

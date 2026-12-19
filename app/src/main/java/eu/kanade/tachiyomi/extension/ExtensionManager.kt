@@ -76,13 +76,13 @@ class ExtensionManager(
     val loadedExtensionsFlow = loadedExtensionMapFlow.mapExtensionsWhenInitialized()
 
     // Every store's listing, since more than one store can list the same extension
-    private val availableExtensionListFlow = MutableStateFlow(emptyList<Extension.Available>())
+    private val catalog = MutableStateFlow(ExtensionCatalog(emptyList()))
 
     // Stores sharing a signing key serve the same apks, so only the newest of their listings is shown. Stores
     // with different keys offer different apks, each installable, so each keeps its own.
-    val availableExtensionsFlow = availableExtensionListFlow
-        .map { extensions ->
-            extensions
+    val availableExtensionsFlow = catalog
+        .map { snapshot ->
+            snapshot.listings
                 .groupBy { it.pkgName to it.store.signingKey }
                 .values
                 .map { listings ->
@@ -121,6 +121,11 @@ class ExtensionManager(
     suspend fun getLoadedExtensions(): List<Extension.Loaded> {
         initialized.await()
         return loadedExtensionMapFlow.value.values.toList()
+    }
+
+    suspend fun getLoadedExtension(pkgName: String): Extension.Loaded? {
+        initialized.await()
+        return loadedExtensionMapFlow.value[pkgName]
     }
 
     suspend fun getNotLoadedExtensions(): List<Extension.NotLoaded> {
@@ -183,7 +188,7 @@ class ExtensionManager(
     }
 
     /**
-     * Finds the available extensions in the stores and updates [availableExtensionListFlow].
+     * Finds the available extensions in the stores and updates [catalog].
      */
     suspend fun findAvailableExtensions() {
         val extensions: List<Extension.Available> = try {
@@ -225,10 +230,10 @@ class ExtensionManager(
         return extensionStoreRepository.fetchExtensions()
     }
 
-    private fun setAvailableExtensions(extensions: List<Extension.Available>) {
+    private suspend fun setAvailableExtensions(extensions: List<Extension.Available>) = loadMutex.withLock {
         enableAdditionalSubLanguages(extensions)
 
-        availableExtensionListFlow.value = extensions
+        if (catalog.value.listings != extensions) catalog.value = ExtensionCatalog(extensions)
         refreshStatuses()
         setupAvailableExtensionsSourcesDataMap(extensions)
     }
@@ -286,7 +291,7 @@ class ExtensionManager(
      * @param extension The extension to be updated.
      */
     fun updateExtension(extension: Extension.Installed): Flow<InstallStep> {
-        val update = extension.findUpdate(availableExtensionListFlow.value) ?: return emptyFlow()
+        val update = catalog.value.updateFor(extension) ?: return emptyFlow()
         val isUpdateForPrivatelyInstalled = !extension.isShared
         return installer.downloadAndInstall(update, isUpdateForPrivatelyInstalled)
     }
@@ -357,15 +362,16 @@ class ExtensionManager(
     private inner class InstallationListener : ExtensionInstallReceiver.Listener {
 
         override suspend fun onExtensionLoaded(extension: Extension.Loaded) = loadMutex.withLock {
-            registerExtension(extension)
+            registerExtension(catalog.value.status(extension, stores))
             notLoadedExtensionMapFlow.update { it - extension.pkgName }
-            refreshStatuses()
+            updatePendingUpdatesCount()
         }
 
         override suspend fun onExtensionNotLoaded(extension: Extension.NotLoaded) = loadMutex.withLock {
             loadedExtensionMapFlow.update { it - extension.pkgName }
-            notLoadedExtensionMapFlow.update { it + extension }
-            refreshStatuses()
+            val updated = catalog.value.status(extension, stores)
+            notLoadedExtensionMapFlow.update { it + updated }
+            updatePendingUpdatesCount()
         }
 
         override suspend fun onPackageUninstalled(pkgName: String) = loadMutex.withLock {
@@ -380,49 +386,26 @@ class ExtensionManager(
      * listing there's nothing to derive from, so they're left as they are rather than marked obsolete.
      */
     private fun refreshStatuses() {
-        val available = availableExtensionListFlow.value
-        if (available.isNotEmpty()) {
+        val snapshot = catalog.value
+        if (snapshot.listings.isNotEmpty()) {
             loadedExtensionMapFlow.update { current ->
-                current.mapValues { (_, extension) ->
-                    val listing = extension.findListing(available)
-                    extension.copy(
-                        hasUpdate = extension.findUpdate(available) != null,
-                        isObsolete = listing == null,
-                        store = if (stores.isEmpty()) extension.store else extension.pickStore(),
-                    )
-                }
+                current.mapValues { (_, extension) -> snapshot.status(extension, stores) }
             }
             notLoadedExtensionMapFlow.update { current ->
-                current.mapValues { (_, extension) ->
-                    extension.copy(
-                        hasUpdate = extension.findUpdate(available) != null,
-                        store = if (stores.isEmpty()) extension.store else extension.pickStore(),
-                    )
-                }
+                current.mapValues { (_, extension) -> snapshot.status(extension, stores) }
             }
         }
         updatePendingUpdatesCount()
     }
 
-    /**
-     * Several stores can share a signing key, so one that lists the extension names where it comes from better
-     * than whichever of them was added first.
-     */
-    private fun Extension.Installed.pickStore(): ExtensionStore? {
-        val signingStores = stores.filter { it.signingKey in signatures }
-        val listedBy = availableExtensionListFlow.value
-            .filter { it.pkgName == pkgName }
-            .mapTo(HashSet()) { it.store.indexUrl }
-        return signingStores.firstOrNull { it.indexUrl in listedBy } ?: signingStores.firstOrNull()
-    }
-
-    private fun assignStores(stores: List<ExtensionStore>) {
+    private suspend fun assignStores(stores: List<ExtensionStore>) = loadMutex.withLock {
         this.stores = stores
+        val snapshot = catalog.value
         loadedExtensionMapFlow.update { extensions ->
-            extensions.mapValues { (_, extension) -> extension.copy(store = extension.pickStore()) }
+            extensions.mapValues { (_, extension) -> extension.copy(store = snapshot.storeFor(extension, stores)) }
         }
         notLoadedExtensionMapFlow.update { extensions ->
-            extensions.mapValues { (_, extension) -> extension.copy(store = extension.pickStore()) }
+            extensions.mapValues { (_, extension) -> extension.copy(store = snapshot.storeFor(extension, stores)) }
         }
     }
 

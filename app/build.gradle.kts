@@ -38,8 +38,8 @@ android {
     defaultConfig {
         applicationId = "app.yomi"
 
-        versionCode = 42 // Keep the upstream migration range (through 39) behind this fork.
-        versionName = "1.2.0"
+        versionCode = 43 // Keep the upstream migration range (through 39) behind this fork.
+        versionName = "1.3.0"
 
         buildConfigField("boolean", "TELEMETRY_INCLUDED", "${Config.includeTelemetry}")
         buildConfigField("boolean", "UPDATER_ENABLED", "${Config.enableUpdater}")
