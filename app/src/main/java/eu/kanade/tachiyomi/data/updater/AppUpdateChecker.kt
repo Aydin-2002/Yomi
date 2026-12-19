@@ -36,13 +36,8 @@ class AppUpdateChecker(
     }
 }
 
-val GITHUB_REPO: String by lazy {
-    if (isNightlyBuildType) {
-        "mihonapp/mihon-preview"
-    } else {
-        "mihonapp/mihon"
-    }
-}
+// Modified for Yomi: never download app updates from upstream.
+const val GITHUB_REPO = "Aydin-2002/Yomi"
 
 val RELEASE_TAG: String by lazy {
     if (isNightlyBuildType) {

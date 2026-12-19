@@ -30,28 +30,22 @@ class GetApplicationRelease(
         versionName: String,
         versionTag: String,
     ): Boolean {
-        // Removes prefixes like "r" or "v"
-        val newVersion = versionTag.replace("[^\\d.]".toRegex(), "")
-        return if (isNightly) {
-            // Nightly builds: based on releases in "mihonapp/mihon-preview" repo
-            // tagged as something like "r1234"
-            newVersion.toInt() > commitCount
-        } else {
-            // Release builds: based on releases in "mihonapp/mihon" repo
-            // tagged as something like "v0.1.2"
-            val oldVersion = versionName.replace("[^\\d.]".toRegex(), "")
+        if (isNightly) return (versionTag.removePrefix("r").toIntOrNull() ?: return false) > commitCount
 
-            val newSemVer = newVersion.split(".").map { it.toInt() }
-            val oldSemVer = oldVersion.split(".").map { it.toInt() }
-
-            oldSemVer.mapIndexed { index, i ->
-                if (newSemVer[index] > i) {
-                    return true
-                }
-            }
-
-            false
+        // Modified for Yomi: compare numeric components in order, including short tags like v1.2.
+        fun components(version: String): List<Int>? {
+            val parts = version.trim().removePrefix("v").split('.')
+            return parts.map { it.toIntOrNull()?.takeIf { value -> value >= 0 } ?: return null }
         }
+
+        val latest = components(versionTag) ?: return false
+        val current = components(versionName.substringBefore('-')) ?: return false
+        for (index in 0 until maxOf(latest.size, current.size)) {
+            val next = latest.getOrElse(index) { 0 }
+            val installed = current.getOrElse(index) { 0 }
+            if (next != installed) return next > installed
+        }
+        return false
     }
 
     data class Arguments(

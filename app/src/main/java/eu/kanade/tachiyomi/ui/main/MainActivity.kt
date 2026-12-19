@@ -490,7 +490,7 @@ class MainActivity : BaseActivity() {
                                 contentDescription = null,
                             )
                             Text(
-                                text = stringResource(MR.strings.label_support_us),
+                                text = "Support Mihon",
                                 color = MaterialTheme.colorScheme.onPrimary,
                             )
                         }

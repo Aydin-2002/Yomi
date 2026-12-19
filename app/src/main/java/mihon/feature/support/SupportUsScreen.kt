@@ -47,7 +47,7 @@ class SupportUsScreen : Screen() {
         Scaffold(
             topBar = {
                 AppBar(
-                    title = stringResource(MR.strings.label_support_us),
+                    title = "Support Mihon",
                     navigateUp = navigator::pop,
                 )
             },
@@ -81,7 +81,7 @@ class SupportUsScreen : Screen() {
                 Spacer(modifier = Modifier.height(paddingValues.calculateTopPadding()))
 
                 Text(
-                    text = stringResource(MR.strings.supportUsScreen_perks),
+                    text = "Donations go directly to the Mihon project. Yomi receives no funds.",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(horizontal = MaterialTheme.padding.medium),
                 )
@@ -95,18 +95,6 @@ class SupportUsScreen : Screen() {
                     icon = SimpleIcons.OpenCollective,
                     title = stringResource(MR.strings.supportUsScreen_donationPlatform_opencollective),
                     onClick = { uriHandler.openUri(Constants.URL_DONATE_OPENCOLLECTIVE) },
-                )
-
-                Text(
-                    text = stringResource(MR.strings.supportUsScreen_currentlySupportedBy, 200),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(horizontal = MaterialTheme.padding.medium),
-                )
-
-                Text(
-                    text = stringResource(MR.strings.supportUsScreen_contactForDetailsMessage),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(horizontal = MaterialTheme.padding.medium),
                 )
 
                 SupportItem(

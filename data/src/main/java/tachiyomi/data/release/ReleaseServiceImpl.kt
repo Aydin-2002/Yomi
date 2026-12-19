@@ -38,7 +38,7 @@ class ReleaseServiceImpl(
 
         return Release(
             version = release.version,
-            info = release.info.substringBeforeLast("<!-->").replace(gitHubUsernameMentionRegex) { mention ->
+            info = release.info.orEmpty().substringBeforeLast("<!-->").replace(gitHubUsernameMentionRegex) { mention ->
                 "[${mention.value}](https://github.com/${mention.value.substring(1)})"
             },
             releaseLink = release.releaseLink,
@@ -47,20 +47,19 @@ class ReleaseServiceImpl(
     }
 
     private fun getDownloadLink(release: GithubRelease, isFoss: Boolean): String? {
-        val map = release.assets.associate { asset ->
-            BUILD_TYPES.find { "-$it" in asset.name } to asset.downloadLink
+        // Modified for Yomi: prefer a matching APK and ignore checksums and other attachments.
+        val packages = release.assets.filter {
+            it.name.endsWith(".apk", ignoreCase = true) && ("foss" in it.name.lowercase()) == isFoss
         }
-
-        return if (!isFoss) {
-            map[Build.SUPPORTED_ABIS[0]] ?: map[null]
-        } else {
-            map[FOSS]
+        fun abi(asset: GitHubAsset) = BUILD_TYPES.firstOrNull { asset.name.contains(it, ignoreCase = true) }
+        for (supported in Build.SUPPORTED_ABIS) {
+            packages.firstOrNull { abi(it) == supported }?.let { return it.downloadLink }
         }
+        return packages.firstOrNull { abi(it) == null }?.downloadLink
     }
 
     companion object {
-        private const val FOSS = "foss"
-        private val BUILD_TYPES = listOf(FOSS, "arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+        private val BUILD_TYPES = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
 
         /**
          * Regular expression that matches a mention to a valid GitHub username, like it's
