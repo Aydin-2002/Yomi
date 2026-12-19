@@ -151,8 +151,13 @@ object AboutScreen : Screen() {
                     item {
                         TextPreferenceWidget(
                             title = "Yomi • Unofficial fork of Mihon 0.21.3",
-                            subtitle = "Batch installs, extension locks and Health Checker help you find readable sources. Based on the work of Mihon and Tachiyomi contributors. Apache License 2.0. Tap for the original source.",
-                            onPreferenceClick = { uriHandler.openUri("https://github.com/mihonapp/mihon/tree/v0.21.3") },
+                            subtitle =
+                            "Batch installs, extension locks and Health Checker help you find readable sources. " +
+                                "Based on the work of Mihon and Tachiyomi contributors. " +
+                                "Apache License 2.0. Tap for the original source.",
+                            onPreferenceClick = {
+                                uriHandler.openUri("https://github.com/mihonapp/mihon/tree/v0.21.3")
+                            },
                         )
                     }
                 }

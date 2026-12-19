@@ -1,12 +1,42 @@
 package app.yomi
 
-import androidx.compose.foundation.*
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -43,8 +73,11 @@ private fun Dot(status: Status) {
 @Composable private fun LockButton(id: String, locked: Boolean) {
     val store = HealthStore.get(LocalContext.current)
     IconButton(onClick = { store.toggle(id) }) {
-        Icon(painterResource(if (locked) R.drawable.yomi_lock else R.drawable.yomi_unlock),
-            if (locked) "Unlock extension" else "Lock extension", Modifier.size(20.dp))
+        Icon(
+            painterResource(if (locked) R.drawable.yomi_lock else R.drawable.yomi_unlock),
+            if (locked) "Unlock extension" else "Lock extension",
+            Modifier.size(20.dp),
+        )
     }
 }
 
@@ -60,12 +93,23 @@ private fun Dot(status: Status) {
 }
 
 private data class Entry(
-    val id: String, val name: String, val ext: Extension.Installed?, val check: Check, val locked: Boolean,
+    val id: String,
+    val name: String,
+    val ext: Extension.Installed?,
+    val check: Check,
+    val locked: Boolean,
 )
 
 private enum class Filter(val label: String) {
-    ALL("All"), PASS("Passed"), FAIL("Failed"), CF("Cloudflare"), NEW("Unchecked"),
-    LOCKED("Locked"), REMOVED("Removed");
+    ALL("All"),
+    PASS("Passed"),
+    FAIL("Failed"),
+    CF("Cloudflare"),
+    NEW("Unchecked"),
+    LOCKED("Locked"),
+    REMOVED("Removed"),
+    ;
+
     fun includes(e: Entry): Boolean = when (this) {
         ALL -> true
         LOCKED -> e.locked
@@ -88,16 +132,24 @@ private enum class Filter(val label: String) {
         val installed = (loaded + missing).associateBy { it.pkgName }
         val rows = installed.values.map { ext ->
             val saved = when {
-                ext is Extension.NotLoaded -> Check(Status.SKIP, if (ext.reason is Extension.NotLoaded.Reason.Untrusted)
-                    "Trust required" else "Not loaded")
+                ext is Extension.NotLoaded -> Check(
+                    Status.SKIP,
+                    if (ext.reason is Extension.NotLoaded.Reason.Untrusted) {
+                        "Trust required"
+                    } else {
+                        "Not loaded"
+                    },
+                )
                 ext is Extension.Loaded && context.active(ext).isEmpty() -> Check(Status.SKIP, "No active sources")
                 else -> store.read(ext)
             }
             Entry(ext.pkgName, ext.name, ext, saved, ext.pkgName in locks)
         }
-        (rows + store.removed().filterKeys { it !in installed }.map { (id, name) ->
-            Entry(id, name, null, Check(Status.REMOVED), false)
-        }).sortedBy { it.name.lowercase() }
+        (
+            rows + store.removed().filterKeys { it !in installed }.map { (id, name) ->
+                Entry(id, name, null, Check(Status.REMOVED), false)
+            }
+            ).sortedBy { it.name.lowercase() }
     }
     return remember(base, b.running) {
         base.map { e -> b.running[e.id]?.let { e.copy(check = it) } ?: e }
@@ -116,42 +168,74 @@ internal class HealthScreen : Screen() {
         var dialog by remember { mutableStateOf("") }
         val visible = remember(rows, filter) { rows.filter(filter::includes) }
         Scaffold(topBar = {
-            AppBar(title = "Health Checker", navigateUp = { nav.pop() },
-                actions = { TextButton(onClick = { dialog = "settings" }) { Text("Settings") } })
+            AppBar(
+                title = "Health Checker",
+                navigateUp = { nav.pop() },
+                actions = { TextButton(onClick = { dialog = "settings" }) { Text("Settings") } },
+            )
         }, bottomBar = {
             Surface(tonalElevation = 3.dp) {
                 Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (b.mode == Mode.INSTALL && b.busy) "Installing" else if (b.paused) "Paused"
-                            else if (b.busy) "Checking" else "Progress", Modifier.weight(1f))
+                        Text(
+                            if (b.mode == Mode.INSTALL && b.busy) {
+                                "Installing"
+                            } else if (b.paused) {
+                                "Paused"
+                            } else if (b.busy) {
+                                "Checking"
+                            } else {
+                                "Progress"
+                            },
+                            Modifier.weight(1f),
+                        )
                         Text("${b.done} / ${b.total}", style = MaterialTheme.typography.labelLarge)
                     }
-                    LinearProgressIndicator(progress = { b.done.toFloat() / b.total.coerceAtLeast(1) },
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
-                    if (b.message.isNotBlank()) Text(b.message, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodySmall)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically) {
+                    LinearProgressIndicator(
+                        progress = { b.done.toFloat() / b.total.coerceAtLeast(1) },
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    )
+                    if (b.message.isNotBlank()) {
+                        Text(
+                            b.message,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(summary(b), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
                         if (b.busy) {
                             TextButton(onClick = { store.batch.update { it.copy(paused = !it.paused) } }) {
                                 Text(if (b.paused) "Resume" else "Pause")
                             }
                             TextButton(onClick = { BatchService.stop(context) }) { Text("Stop") }
-                        } else Button(onClick = { dialog = "start" }) { Text("Check") }
+                        } else {
+                            Button(onClick = { dialog = "start" }) { Text("Check") }
+                        }
                     }
                 }
             }
         }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding)) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Filter.entries.forEach { f ->
                         FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(f.label) })
                     }
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    Text("Extension (${visible.size})", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        "Extension (${visible.size})",
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
                     Text("Status    •    Attempt", style = MaterialTheme.typography.labelMedium)
                 }
                 HorizontalDivider()
@@ -165,29 +249,73 @@ internal class HealthScreen : Screen() {
         }
 
         if (b.offline) {
-            fun dismiss() { store.batch.update { it.copy(offline = false, message = "Progress saved") } }
-            AlertDialog(onDismissRequest = {}, title = { Text("Internet connection lost") },
-                text = { Text("${b.done} completed. Finished results are saved. Unfinished checks can be resumed with Check unchecked.") },
-                confirmButton = { TextButton(onClick = { dismiss(); nav.pop() }) { Text("Save") } },
-                dismissButton = { TextButton(onClick = { dismiss(); nav.pop() }) { Text("Close") } })
+            fun dismiss() {
+                store.batch.update { it.copy(offline = false, message = "Progress saved") }
+            }
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text("Internet connection lost") },
+                text = {
+                    Text(
+                        "${b.done} completed. Finished results are saved. Unfinished checks can be resumed with Check unchecked.",
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        dismiss()
+                        nav.pop()
+                    }) { Text("Save") }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        dismiss()
+                        nav.pop()
+                    }) { Text("Close") }
+                },
+            )
         } else if (b.finished && !b.busy) {
-            fun dismiss() { store.batch.update { it.copy(finished = false) } }
-            AlertDialog(onDismissRequest = ::dismiss, title = { Text(if (b.total == 0) "Nothing eligible" else "Completed") },
-                text = { Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text(summary(b))
-                    b.failedInstalls.forEach { Text(it) }
-                } },
-                confirmButton = { TextButton(onClick = { dismiss(); nav.pop() }) { Text("OK") } },
-                dismissButton = { TextButton(onClick = ::dismiss) { Text("View results") } })
+            fun dismiss() {
+                store.batch.update { it.copy(finished = false) }
+            }
+            AlertDialog(
+                onDismissRequest = ::dismiss,
+                title = {
+                    Text(
+                        if (b.total ==
+                            0
+                        ) {
+                            "Nothing eligible"
+                        } else {
+                            "Completed"
+                        },
+                    )
+                },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Text(summary(b))
+                        b.failedInstalls.forEach { Text(it) }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        dismiss()
+                        nav.pop()
+                    }) { Text("OK") }
+                },
+                dismissButton = { TextButton(onClick = ::dismiss) { Text("View results") } },
+            )
         } else if (dialog == "start") {
             StartDialog(store, { dialog = "" }) { mode, remove ->
                 dialog = ""
                 filter = Filter.ALL
                 BatchService.start(context, mode, remove)
             }
-        } else if (dialog == "settings") SettingsDialog(store) { dialog = "" }
-        else rows.find { it.id == selection }?.let { row ->
-            Details(row, b.busy, nav) { selection = null }
+        } else if (dialog == "settings") {
+            SettingsDialog(store) { dialog = "" }
+        } else {
+            rows.find { it.id == selection }?.let { row ->
+                Details(row, b.busy, nav) { selection = null }
+            }
         }
     }
 }
@@ -202,19 +330,40 @@ private fun summary(b: Batch): String {
 @Composable private fun HealthRow(row: Entry, open: () -> Unit) {
     val c = row.check
     val removed = c.status == Status.REMOVED
-    Row(Modifier.fillMaxWidth().clickable(onClick = open).padding(start = 16.dp, end = 8.dp, top = 7.dp, bottom = 7.dp)
-        .heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (row.ext != null) ExtensionIcon(row.ext, Modifier.size(34.dp))
-        else Spacer(Modifier.size(34.dp))
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = open).padding(start = 16.dp, end = 8.dp, top = 7.dp, bottom = 7.dp)
+            .heightIn(min = 46.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (row.ext != null) {
+            ExtensionIcon(row.ext, Modifier.size(34.dp))
+        } else {
+            Spacer(Modifier.size(34.dp))
+        }
         Column(Modifier.weight(1f)) {
-            Text(row.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            Text(
+                row.name,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (removed) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f) else MaterialTheme.colorScheme.onSurface,
-                textDecoration = if (removed) TextDecoration.LineThrough else TextDecoration.None)
+                color = if (removed) {
+                    MaterialTheme.colorScheme.onSurface.copy(
+                        alpha = 0.42f,
+                    )
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                textDecoration = if (removed) TextDecoration.LineThrough else TextDecoration.None,
+            )
             if (!row.locked && !removed && c.detail.isNotBlank()) {
-                Text(c.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    c.detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
         if (!removed && !row.locked) {
@@ -232,22 +381,30 @@ private fun summary(b: Batch): String {
         val active = context.active(ext)
         active.find { it.id == row.check.source } ?: active.firstOrNull()
     }
-    AlertDialog(onDismissRequest = close, title = { Text(row.name) },
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(row.name) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(if (row.locked) "Locked" else row.check.status.label)
                 Text(row.check.trace.ifBlank { row.check.detail }, style = MaterialTheme.typography.bodyMedium)
                 if (source != null) {
-                    TextButton(onClick = { close(); nav.push(BrowseSourceScreen(source.id, null)) }) { Text("Open source") }
+                    TextButton(onClick = {
+                        close()
+                        nav.push(BrowseSourceScreen(source.id, null))
+                    }) { Text("Open source") }
                     TextButton(enabled = !row.locked && !busy, onClick = {
                         close()
                         BatchService.start(context, Mode.ONE, id = row.id)
                     }) { Text("Retry") }
                 }
-                if (row.ext != null) TextButton(onClick = { HealthStore.get(context).toggle(row.id) }) {
-                    Text(if (row.locked) "Unlock" else "Lock")
+                if (row.ext != null) {
+                    TextButton(onClick = { HealthStore.get(context).toggle(row.id) }) {
+                        Text(if (row.locked) "Unlock" else "Lock")
+                    }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = close) { Text("Close") } })
+        confirmButton = { TextButton(onClick = close) { Text("Close") } },
+    )
 }

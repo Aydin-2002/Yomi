@@ -11,6 +11,7 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import eu.kanade.tachiyomi.R
@@ -20,18 +21,30 @@ import eu.kanade.tachiyomi.extension.util.ExtensionInstallReceiver
 import eu.kanade.tachiyomi.extension.util.ExtensionLoader
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.util.system.isPackageInstalled
-import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import mihon.app.di.appGraph
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
-import android.os.PowerManager
 
 internal fun Context.online(): Boolean {
     val cm = getSystemService(ConnectivityManager::class.java) ?: return false
-    return cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+    return cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ==
+        true
 }
 
 class BatchService : Service() {
@@ -66,13 +79,17 @@ class BatchService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent == null) { stopSelf(); return START_NOT_STICKY }
+        if (intent == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (work?.isCompleted == false) return START_NOT_STICKY
         val mode = Mode.valueOf(intent.getStringExtra("mode") ?: Mode.NEW.name)
         store.batch.value = Batch(busy = true, mode = mode, message = "Preparing")
         startForeground(ID, notification(store.batch.value))
         wakeLock = getSystemService(PowerManager::class.java)?.newWakeLock(
-            PowerManager.PARTIAL_WAKE_LOCK, "Yomi:ExtensionBatch",
+            PowerManager.PARTIAL_WAKE_LOCK,
+            "Yomi:ExtensionBatch",
         )?.apply { acquire(60 * 60 * 1000L) }
         work = scope.launch(start = CoroutineStart.LAZY) {
             val monitor = launch {
@@ -88,9 +105,23 @@ class BatchService : Service() {
             }
             try {
                 checkpoint()
-                if (mode == Mode.INSTALL) install(intent.getIntExtra("limit", Int.MAX_VALUE))
-                else scan(mode, intent.getStringExtra("id"), intent.getBooleanExtra("remove", false))
-                store.batch.update { it.copy(finished = true, message = if (it.total == 0) "Nothing eligible" else "Completed") }
+                if (mode == Mode.INSTALL) {
+                    install(intent.getIntExtra("limit", Int.MAX_VALUE))
+                } else {
+                    scan(mode, intent.getStringExtra("id"), intent.getBooleanExtra("remove", false))
+                }
+                store.batch.update {
+                    it.copy(
+                        finished = true,
+                        message = if (it.total ==
+                            0
+                        ) {
+                            "Nothing eligible"
+                        } else {
+                            "Completed"
+                        },
+                    )
+                }
             } catch (_: CancellationException) {
                 store.batch.update { if (it.offline) it else it.copy(message = "Stopped • progress saved") }
             } catch (e: Exception) {
@@ -105,7 +136,10 @@ class BatchService : Service() {
         return START_NOT_STICKY
     }
 
-    override fun onTimeout(startId: Int, fgsType: Int) { work?.cancel(); stopSelf() }
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        work?.cancel()
+        stopSelf()
+    }
     override fun onDestroy() {
         wakeLock?.takeIf { it.isHeld }?.release()
         scope.cancel()
@@ -128,7 +162,10 @@ class BatchService : Service() {
         val languages = prefs.enabledLanguages.get()
         val warnings = prefs.enabledContentWarnings.get()
         val queue = appGraph.extensionStoreRepository.fetchExtensions()
-            .filter { it.pkgName !in installed && it.contentWarning in warnings && it.sources.any { s -> s.lang in languages } }
+            .filter {
+                it.pkgName !in installed && it.contentWarning in warnings &&
+                    it.sources.any { s -> s.lang in languages }
+            }
             .groupBy { it.pkgName }.values.mapNotNull { options ->
                 // Never choose between unrelated signing keys on behalf of the user.
                 if (options.distinctBy { it.store.signingKey }.size > 1) null else options.maxBy { it.versionCode }
@@ -141,8 +178,12 @@ class BatchService : Service() {
                 manager.installBatchItem(ext).first { it.isCompleted() } == InstallStep.Installed
             } == true
             checkpoint()
-            store.batch.update { b -> b.copy(done = b.done + 1,
-                failedInstalls = if (success) b.failedInstalls else b.failedInstalls + ext.name) }
+            store.batch.update { b ->
+                b.copy(
+                    done = b.done + 1,
+                    failedInstalls = if (success) b.failedInstalls else b.failedInstalls + ext.name,
+                )
+            }
         }
     }
 
@@ -178,7 +219,13 @@ class BatchService : Service() {
                         val check = domains.computeIfAbsent(host) { Mutex() }.withLock {
                             if (key in store.locked.value) return@withLock Check(Status.SKIP, "Locked")
                             Probe(source, config, this@BatchService, ::checkpoint) { progress ->
-                                store.batch.update { it.copy(message = ext.name, running = it.running + (key to progress)) }
+                                store.batch.update {
+                                    it.copy(
+                                        message = ext.name,
+                                        running =
+                                        it.running + (key to progress),
+                                    )
+                                }
                             }.run()
                         }
                         checks += check
@@ -191,24 +238,34 @@ class BatchService : Service() {
                         ?: checks.lastOrNull() ?: Check(Status.SKIP, "Locked or disabled")
                     val current = manager.getLoadedExtensions().find { it.pkgName == key }
                     var result = verdict.copy(trace = checks.joinToString("\n") { it.trace })
-                    if (current == null || current.versionCode != ext.versionCode || current.signatures != ext.signatures ||
-                        active(ext).map { it.id } != sources.map { it.id } || key in store.locked.value) {
+                    if (current == null || current.versionCode != ext.versionCode ||
+                        current.signatures != ext.signatures ||
+                        active(ext).map { it.id } != sources.map { it.id } || key in store.locked.value
+                    ) {
                         result = Check(Status.SKIP, "Changed during check")
                     } else {
                         if (result.status == Status.PASS) failures.set(0)
                         if (result.status == Status.FAIL && failures.incrementAndGet() >= 5) {
                             failures.set(0)
-                            store.batch.update { it.copy(paused = true, message = "Repeated failures • check connection") }
+                            store.batch.update {
+                                it.copy(paused = true, message = "Repeated failures • check connection")
+                            }
                             checkpoint()
                         }
                         if (remove && result.status == Status.FAIL && checks.isNotEmpty() &&
-                            checks.all { it.status == Status.FAIL && it.attempt == 3 }) {
+                            checks.all { it.status == Status.FAIL && it.attempt == 3 }
+                        ) {
                             result = removeIfSafe(ext, result)
                         }
                         if (key !in store.locked.value || result.status == Status.REMOVED) store.record(ext, result)
                     }
-                    store.batch.update { it.copy(done = it.done + 1, running = it.running - key,
-                        results = it.results + (key to result.status)) }
+                    store.batch.update {
+                        it.copy(
+                            done = it.done + 1,
+                            running = it.running - key,
+                            results = it.results + (key to result.status),
+                        )
+                    }
                 }
             }
         }
@@ -221,25 +278,41 @@ class BatchService : Service() {
         if (ExtensionLoader.removeCheckedPrivate(this, ext)) {
             ExtensionInstallReceiver.notifyRemoved(this, key)
             result.copy(status = Status.REMOVED)
-        } else result.copy(detail = "Removal skipped")
+        } else {
+            result.copy(detail = "Removal skipped")
+        }
     }
 
     companion object {
         const val CHANNEL = "yomi.tasks"
         const val ID = 7561
-        internal fun start(context: Context, mode: Mode, remove: Boolean = false, id: String? = null, limit: Int = Int.MAX_VALUE) {
+        internal fun start(
+            context: Context,
+            mode: Mode,
+            remove: Boolean = false,
+            id: String? = null,
+            limit: Int = Int.MAX_VALUE,
+        ) {
             val store = HealthStore.get(context)
             if (store.batch.value.busy) return
             store.batch.value = Batch(busy = true, mode = mode, message = "Preparing")
             try {
-                ContextCompat.startForegroundService(context, Intent(context, BatchService::class.java)
-                    .putExtra("mode", mode.name).putExtra("remove", remove).putExtra("id", id).putExtra("limit", limit))
+                ContextCompat.startForegroundService(
+                    context,
+                    Intent(context, BatchService::class.java)
+                        .putExtra(
+                            "mode",
+                            mode.name,
+                        ).putExtra("remove", remove).putExtra("id", id).putExtra("limit", limit),
+                )
             } catch (_: Exception) {
                 store.batch.value = Batch(message = "Unable to start • open Yomi and retry")
             }
         }
         fun stop(context: Context) {
-            HealthStore.get(context).batch.update { it.copy(busy = false, paused = false, message = "Stopped • progress saved") }
+            HealthStore.get(context).batch.update {
+                it.copy(busy = false, paused = false, message = "Stopped • progress saved")
+            }
             context.stopService(Intent(context, BatchService::class.java))
         }
     }

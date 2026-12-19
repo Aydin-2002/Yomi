@@ -5,12 +5,15 @@ import coil3.imageLoader
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
-import okio.buffer
-import okio.source
 import eu.kanade.tachiyomi.network.HttpException
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
-import kotlinx.coroutines.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withTimeoutOrNull
+import okio.buffer
+import okio.source
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -47,8 +50,11 @@ internal class Probe(
             chain.any { it is eu.kanade.tachiyomi.network.interceptor.CloudflareBypassException } ||
                 message.contains("cloudflare", true) -> "Cloudflare"
             http == 429 || message.contains("HTTP error 429") -> "Rate limited"
-            http == 401 || Regex("login required|log in to|sign in to|authentication required|payment required|subscription required",
-                RegexOption.IGNORE_CASE).containsMatchIn(message) || http == 402 -> "Login or payment required"
+            http == 401 ||
+                Regex(
+                    "login required|log in to|sign in to|authentication required|payment required|subscription required",
+                    RegexOption.IGNORE_CASE,
+                ).containsMatchIn(message) || http == 402 -> "Login or payment required"
             http != null -> "HTTP $http"
             this is SampleError -> this.message.orEmpty()
             this is java.net.SocketTimeoutException || message.contains("Timed out") -> "Timeout"
@@ -82,7 +88,8 @@ internal class Probe(
                     }
                 }
                 val early = update.chapters.filter {
-                    it.chapter_number in 1f..10f || Regex("""(?i)^(?:ch(?:apter)?\.?\s*)?0*(?:10|[1-9])\b""").containsMatchIn(it.name)
+                    it.chapter_number in 1f..10f ||
+                        Regex("""(?i)^(?:ch(?:apter)?\.?\s*)?0*(?:10|[1-9])\b""").containsMatchIn(it.name)
                 }.ifEmpty { update.chapters.takeLast(10) }
                 val chapter = early[(attempt - 1) % early.size]
                 val page = stage("Pages") {
@@ -109,8 +116,11 @@ internal class Probe(
                 }
             }
         }
-        return if (cloudflare) result(Status.CLOUDFLARE, "Cloudflare")
-        else result(Status.FAIL, failure)
+        return if (cloudflare) {
+            result(Status.CLOUDFLARE, "Cloudflare")
+        } else {
+            result(Status.FAIL, failure)
+        }
     }
 
     private suspend fun decode(page: Page) {
