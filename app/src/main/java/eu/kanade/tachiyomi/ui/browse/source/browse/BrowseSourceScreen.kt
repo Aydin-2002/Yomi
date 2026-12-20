@@ -46,7 +46,6 @@ import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceViewModel.Listing
 import eu.kanade.tachiyomi.ui.category.CategoryScreen
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.webview.WebViewScreen
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -58,6 +57,7 @@ import mihon.icons.materialsymbols.rounded.Verified
 import mihon.icons.materialsymbols.roundedfilled.Favorite
 import mihon.presentation.core.util.collectAsLazyPagingItems
 import tachiyomi.core.common.Constants
+import tachiyomi.core.common.preference.mapAsCheckboxState
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.Scaffold
@@ -84,14 +84,15 @@ data class BrowseSourceScreen(
         val state by viewModel.state.collectAsState()
 
         val navigator = LocalNavigator.currentOrThrow
-        var selecting by remember { androidx.compose.runtime.mutableStateOf(false) }
+        var chooseCategory by remember { androidx.compose.runtime.mutableStateOf(false) }
         var adding by remember { androidx.compose.runtime.mutableStateOf(false) }
         val selected = remember {
             androidx.compose.runtime.mutableStateMapOf<Long, tachiyomi.domain.manga.model.Manga>()
         }
+        val selecting = selected.isNotEmpty()
         fun finishSelection() {
             selected.clear()
-            selecting = false
+            chooseCategory = false
         }
         androidx.activity.compose.BackHandler(selecting) { if (!adding) finishSelection() }
         val navigateUp: () -> Unit = {
@@ -148,7 +149,59 @@ data class BrowseSourceScreen(
             assistUrl = (source as? HttpSource)?.getHomeUrl()
         }
 
+        fun addTo(categories: List<Long>) {
+            if (adding || !selecting) return
+            adding = true
+            val batch = selected.values.toList()
+            scope.launch {
+                val result = try {
+                    viewModel.addSelection(batch, categories)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                } finally {
+                    adding = false
+                }
+                if (result != null) finishSelection()
+                val message = if (result == null) {
+                    "Could not finish adding titles"
+                } else {
+                    "Added $result • Skipped ${batch.size - result}"
+                }
+                snackbarHostState.showSnackbar(message)
+            }
+        }
+
+        if (chooseCategory) {
+            val categories by androidx.compose.runtime.produceState<List<tachiyomi.domain.category.model.Category>?>(
+                initialValue = null,
+            ) { value = viewModel.getCategories() }
+            categories?.let { available ->
+                if (available.isEmpty()) {
+                    LaunchedEffect(Unit) {
+                        chooseCategory = false
+                        addTo(emptyList())
+                    }
+                } else {
+                    ChangeCategoryDialog(
+                        initialSelection = available.mapAsCheckboxState { false },
+                        onDismissRequest = { chooseCategory = false },
+                        onEditCategories = { navigator.push(CategoryScreen()) },
+                        onConfirm = { include, _ -> addTo(include) },
+                    )
+                }
+            }
+        }
+
         Scaffold(
+            floatingActionButton = {
+                if (selecting) {
+                    androidx.compose.material3.ExtendedFloatingActionButton(
+                        onClick = { if (!adding) chooseCategory = true },
+                    ) { Text(if (adding) "Adding…" else "Add (${selected.size})") }
+                }
+            },
             topBar = {
                 Column(
                     modifier = Modifier
@@ -174,41 +227,6 @@ data class BrowseSourceScreen(
                             .padding(horizontal = MaterialTheme.padding.small),
                         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
                     ) {
-                        FilterChip(
-                            selected = selecting,
-                            enabled = !adding,
-                            onClick = { if (selecting) finishSelection() else selecting = true },
-                            label = { Text(if (selecting) "Cancel" else "Select") },
-                        )
-                        if (selecting) {
-                            FilterChip(
-                                selected = false,
-                                enabled = !adding && selected.isNotEmpty(),
-                                onClick = {
-                                    adding = true
-                                    val batch = selected.values.toList()
-                                    scope.launch {
-                                        val result = try {
-                                            viewModel.addSelection(batch)
-                                        } catch (e: kotlinx.coroutines.CancellationException) {
-                                            throw e
-                                        } catch (_: Exception) {
-                                            null
-                                        } finally {
-                                            adding = false
-                                        }
-                                        if (result != null) finishSelection()
-                                        val message = if (result == null) {
-                                            "Could not finish adding titles"
-                                        } else {
-                                            "Added $result • Skipped ${batch.size - result}"
-                                        }
-                                        snackbarHostState.showSnackbar(message)
-                                    }
-                                },
-                                label = { Text(if (adding) "Adding…" else "Add (${selected.size})") },
-                            )
-                        }
                         FilterChip(
                             selected = state.listing == Listing.Popular,
                             onClick = {
@@ -284,27 +302,11 @@ data class BrowseSourceScreen(
                     onLocalSourceHelpClick = onHelpClick,
                     onMangaClick = { if (selecting) toggle(it) else navigator.push(MangaScreen(it.id, true)) },
                     onMangaLongClick = { manga ->
-                        if (selecting) {
-                            toggle(manga)
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (manga.favorite && !selecting) {
+                            viewModel.setDialog(BrowseSourceViewModel.Dialog.RemoveManga(manga))
                         } else {
-                            scope.launch(Dispatchers.IO) {
-                                val duplicates = viewModel.getDuplicateLibraryManga(manga)
-                                when {
-                                    manga.favorite -> viewModel.setDialog(
-                                        BrowseSourceViewModel.Dialog.RemoveManga(manga),
-                                    )
-                                    duplicates.isNotEmpty() -> viewModel.setDialog(
-                                        BrowseSourceViewModel.Dialog.AddDuplicateManga(
-                                            manga,
-                                            duplicates,
-                                        ),
-                                    )
-                                    else -> viewModel.addFavorite(manga)
-                                }
-                                kotlinx.coroutines.withContext(Dispatchers.Main) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                }
-                            }
+                            toggle(manga)
                         }
                     },
                 )

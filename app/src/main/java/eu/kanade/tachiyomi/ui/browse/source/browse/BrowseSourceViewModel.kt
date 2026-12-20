@@ -251,31 +251,32 @@ class BrowseSourceViewModel(
         }
     }
 
-    suspend fun addSelection(selected: List<Manga>): Int = kotlinx.coroutines.withContext(Dispatchers.IO) {
-        require(selected.size in 1..app.yomi.BATCH_LIMIT)
-        val categoryId = libraryPreferences.defaultCategory.get().toLong()
-        val category = getCategories().firstOrNull { it.id == categoryId }
-        val source = sourceManager.getOrStub(sourceId)
-        var added = 0
-        for (requested in selected.distinctBy { it.url }) {
-            try {
-                val item = getManga.await(requested.id) ?: continue
-                if (item.source != sourceId || item.url != requested.url || item.favorite) continue
-                if (getDuplicateLibraryManga(item).isNotEmpty()) continue
-                setMangaDefaultChapterFlags.await(item)
-                if (category != null) setMangaCategories.await(item.id, listOf(category.id))
-                if (updateManga.await(MangaUpdate(item.id) { favoriteAt = Clock.System.now() })) {
-                    added++
-                    addTracks.bindEnhancedTrackers(item, source)
+    suspend fun addSelection(selected: List<Manga>, categoryIds: List<Long>): Int =
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            require(selected.size in 1..app.yomi.BATCH_LIMIT)
+            val valid = getCategories().mapTo(hashSetOf()) { it.id }
+            require(categoryIds.all { it in valid })
+            val source = sourceManager.getOrStub(sourceId)
+            var added = 0
+            for (requested in selected.distinctBy { it.url }) {
+                try {
+                    val item = getManga.await(requested.id) ?: continue
+                    if (item.source != sourceId || item.url != requested.url || item.favorite) continue
+                    if (getDuplicateLibraryManga(item).isNotEmpty()) continue
+                    setMangaDefaultChapterFlags.await(item)
+                    setMangaCategories.await(item.id, categoryIds)
+                    if (updateManga.await(MangaUpdate(item.id) { favoriteAt = Clock.System.now() })) {
+                        added++
+                        addTracks.bindEnhancedTrackers(item, source)
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    continue
                 }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                continue
             }
+            added
         }
-        added
-    }
 
     fun addFavorite(manga: Manga) {
         viewModelScope.launch {

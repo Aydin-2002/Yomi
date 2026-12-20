@@ -62,7 +62,8 @@ private fun BrowseSourceComfortableGridItem(
     onLongClick: () -> Unit = onClick,
 ) {
     MangaComfortableGridItem(
-        title = if (manga.id in app.yomi.LocalSelection.current) "✓ ${manga.title}" else manga.title,
+        title = manga.title,
+        isSelected = manga.id in app.yomi.LocalSelection.current,
         coverData = MangaCover(
             mangaId = manga.id,
             sourceId = manga.source,
