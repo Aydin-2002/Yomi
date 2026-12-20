@@ -116,7 +116,7 @@ internal object Access {
             setTextColor(Color.WHITE)
             setHintTextColor(Color.LTGRAY)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            isSingleLine = true
+            setSingleLine(true)
             isSaveEnabled = false
             panel.addView(this, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }

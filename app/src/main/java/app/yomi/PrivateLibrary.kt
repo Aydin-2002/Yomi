@@ -167,9 +167,7 @@ class PrivateLibrary(
         checkIdle(manga)
         val backup = creator(listOf(manga), BackupOptions()).single()
         val folder = provider.findMangaDir(manga.title, source) // Only recognized chapter entries are eligible.
-        val entries = if (folder !=
-            null
-        ) {
+        val entries = if (folder != null) {
             checkNotNull(folder.listFiles()).filterNot { it.name == ".nomedia" }
         } else {
             emptyList()
@@ -203,6 +201,9 @@ class PrivateLibrary(
 
     private suspend fun checkIdle(manga: Manga) {
         check(!context.workManager.isRunning("LibraryUpdate"))
+        check(!context.workManager.isRunning("BackupCreator"))
+        check(!context.workManager.isRunning("BackupCreator:manual"))
+        check(!eu.kanade.tachiyomi.data.backup.restore.BackupRestoreWorker.isRunning(context.workManager))
         check(downloads.queueState.value.none { it.manga.id == manga.id })
         check(repository.getMangaById(manga.id) == manga)
         val name = provider.getMangaDirName(manga.title)
@@ -242,8 +243,22 @@ class PrivateLibrary(
             }
             check(checkNotNull(root.listFiles()).isEmpty() && root.delete())
         }
+        checkIdle(manga)
         cache.removeManga(manga)
         covers.deleteFromCache(manga, deleteCustomCover = true)
+        check(!covers.getCustomCoverFile(manga.id).exists())
+        check(covers.getCoverFile(manga.thumbnailUrl)?.exists() != true)
+        val notifications = checkNotNull(context.getSystemService(android.app.NotificationManager::class.java))
+        val summary = eu.kanade.tachiyomi.data.notification.Notifications.ID_NEW_CHAPTERS
+        val notices = notifications.activeNotifications
+        val hasChild = notices.any { it.id == manga.id.hashCode() }
+        notices.filter { notice ->
+            val extras = notice.notification.extras
+            val prefix = manga.title.take(12)
+            val named = extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.contains(prefix) == true ||
+                extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT)?.contains(prefix) == true
+            notice.id == manga.id.hashCode() || (notice.id == summary && (hasChild || named))
+        }.forEach { notifications.cancel(it.tag, it.id) }
         database.mangaQueries.removeTransferredFavorite(manga.id, manga.source, manga.url)
         check(repository.getMangaByUrlAndSourceId(manga.url, manga.source) == null)
         return shelf.replace(book.copy(pending = null)).also(::save)
@@ -303,13 +318,16 @@ class PrivateLibrary(
         val item = target?.second ?: manga.getMangaImpl().toSManga()
         val result = source(id).getMangaUpdate(item, emptyList(), true, true)
         val old = manga.chapters.associateBy { it.url }
+        val progressByNumber = if (target == null) {
+            emptyMap()
+        } else {
+            manga.chapters.filter { it.chapterNumber >= 0 }.groupBy { it.chapterNumber }
+        }
         val entries = result.chapters.distinctBy { it.url }.mapIndexed { i, chapter ->
             val same = if (target == null) {
                 old[chapter.url]
             } else {
-                manga.chapters.firstOrNull {
-                    it.chapterNumber >= 0 && it.chapterNumber == chapter.chapter_number
-                }
+                progressByNumber[chapter.chapter_number]?.singleOrNull()
             }
             BackupChapter(
                 url = chapter.url, name = chapter.name, scanlator = chapter.scanlator,
@@ -320,13 +338,15 @@ class PrivateLibrary(
             )
         }
         require(entries.isNotEmpty())
+        val chaptersByNumber = if (target == null) emptyMap() else entries.groupBy { it.chapterNumber }
         val downloadsByUrl = if (target == null) {
             book.pages
         } else {
             book.pages.mapKeys { (url, _) ->
                 val previous = old.getValue(url)
                 require(previous.chapterNumber >= 0)
-                entries.single { it.chapterNumber == previous.chapterNumber }.url
+                check(progressByNumber[previous.chapterNumber]?.size == 1)
+                chaptersByNumber.getValue(previous.chapterNumber).single().url
             }
         }
         check(downloadsByUrl.size == book.pages.size)
@@ -335,10 +355,18 @@ class PrivateLibrary(
             manga.url = item.url
             manga.title = item.title
             manga.thumbnailUrl = result.manga.thumbnail_url
-            manga.history = emptyList()
+            manga.history = manga.history.mapNotNull { history ->
+                val number = old[history.url]?.chapterNumber ?: return@mapNotNull null
+                val replacement = chaptersByNumber[number]?.singleOrNull() ?: return@mapNotNull null
+                history.copy(url = replacement.url)
+            }
         }
         manga.memo = result.manga.memo.toByteArray()
-        val retained = if (target == null) old.filterKeys { it in book.pages } else emptyMap()
+        val retained = if (target == null) {
+            old.filterValues { it.url in book.pages || it.read || it.bookmark || it.lastPageRead > 0 }
+        } else {
+            emptyMap()
+        }
         val urls = entries.mapTo(hashSetOf()) { it.url }
         manga.chapters = entries + retained.filterKeys { it !in urls }.values
         return book.copy(failed = false, pages = downloadsByUrl)

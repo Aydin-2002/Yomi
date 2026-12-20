@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -208,7 +209,8 @@ private fun PrivateContents(close: () -> Unit) {
                 LazyColumn {
                     items(
                         shelf.books.filter {
-                            group == null || group in it.groups
+                            val active = group
+                            active == null || active in it.groups
                         }.sortedBy { it.manga.title },
                     ) { item ->
                         TextButton(onClick = { selected = item.id }) {
@@ -347,7 +349,7 @@ private fun PrivateReader(library: PrivateLibrary, book: PrivateBook, url: Strin
                 val data = if (local != null) library.local(local[index]) else library.fetch(book, remote[index])
                 val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(data, 0, data.size, options)
-                while (options.outWidth / options.inSampleSize.coerceAtLeast(1) > 4096 ||
+                while (options.outWidth / options.inSampleSize.coerceAtLeast(1) > 2048 ||
                     options.outHeight / options.inSampleSize.coerceAtLeast(1) > 8192
                 ) {
                     options.inSampleSize = options.inSampleSize.coerceAtLeast(1) * 2
@@ -379,6 +381,18 @@ private fun PrivateReader(library: PrivateLibrary, book: PrivateBook, url: Strin
             TextButton(onClick = { index++ }, enabled = (ready || failed) && index + 1 < count) { Text("Next") }
         }
         if (failed) Text("Could not load or save this page.")
-        bitmap?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize()) }
+        androidx.compose.runtime.key(index) {
+            val scroll = rememberScrollState()
+            bitmap?.let { page ->
+                Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
+                    Image(
+                        page.asImageBitmap(),
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxWidth(),
+                        contentScale = androidx.compose.ui.layout.ContentScale.FillWidth,
+                    )
+                }
+            }
+        }
     }
 }
