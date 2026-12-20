@@ -30,7 +30,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import mihon.core.common.extensions.toByteArray
-import tachiyomi.data.Database
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.service.SourceManager
@@ -72,7 +71,6 @@ class PrivateLibrary(
     private val cache: DownloadCache,
     private val covers: CoverCache,
     private val sources: SourceManager,
-    private val database: Database,
 ) {
     private val dir = File(context.noBackupFilesDir, "private-v1")
     private val index = File(dir, "index")
@@ -259,7 +257,7 @@ class PrivateLibrary(
                 extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT)?.contains(prefix) == true
             notice.id == manga.id.hashCode() || (notice.id == summary && (hasChild || named))
         }.forEach { notifications.cancel(it.tag, it.id) }
-        database.mangaQueries.removeTransferredFavorite(manga.id, manga.source, manga.url)
+        repository.removeTransferredFavorite(manga)
         check(repository.getMangaByUrlAndSourceId(manga.url, manga.source) == null)
         return shelf.replace(book.copy(pending = null)).also(::save)
     }

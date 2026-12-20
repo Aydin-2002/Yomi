@@ -43,6 +43,10 @@ class MangaRepositoryImpl(
     override suspend fun isCurrentFavorite(manga: Manga): Boolean =
         database.mangaQueries.isCurrentFavorite(manga.id, manga.source, manga.url).awaitAsOne()
 
+    override suspend fun removeTransferredFavorite(manga: Manga) {
+        database.mangaQueries.removeTransferredFavorite(manga.id, manga.source, manga.url)
+    }
+
     override fun getMangaByIdAsFlow(id: Long): Flow<Manga> {
         return database.mangaQueries
             .getMangaById(id, MangaMapper::mapManga)

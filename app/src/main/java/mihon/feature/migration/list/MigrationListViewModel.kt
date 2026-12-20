@@ -115,7 +115,7 @@ class MigrationListViewModel(
         )
     }
 
-    private fun Manga.toSuccessSearchResult(chapterInfo: ChapterInfo): SearchResult.Success {
+    private suspend fun Manga.toSuccessSearchResult(chapterInfo: ChapterInfo): SearchResult.Success {
         val source = sourceManager.getOrStub(source).getNameForMangaInfo()
         return SearchResult.Success(
             manga = this,
