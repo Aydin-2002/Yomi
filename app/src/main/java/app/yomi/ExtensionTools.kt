@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -174,7 +175,9 @@ internal fun StartDialog(store: HealthStore, close: () -> Unit, start: (Mode, Bo
                     }
                 }
                 Row(
-                    Modifier.fillMaxWidth().clickable { remove = !remove }.padding(vertical = 14.dp),
+                    Modifier.fillMaxWidth()
+                        .toggleable(value = remove, role = androidx.compose.ui.semantics.Role.Checkbox) { remove = it }
+                        .padding(vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Checkbox(remove, onCheckedChange = null)
@@ -182,7 +185,8 @@ internal fun StartDialog(store: HealthStore, close: () -> Unit, start: (Mode, Bo
                 }
                 if (remove) {
                     Text(
-                        "Private installs only, including library sources. Three failures per active source. Cloudflare challenges are kept.",
+                        "Private installs only, including library sources. Three failures per active source, " +
+                            "including TLS errors. Cloudflare challenges are kept.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

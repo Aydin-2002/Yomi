@@ -9,7 +9,7 @@ import tachiyomi.core.common.preference.PreferenceStore
 @Inject
 @SingleIn(AppScope::class)
 class DownloadPreferences(
-    private val preferenceStore: PreferenceStore,
+    preferenceStore: PreferenceStore,
 ) {
 
     val downloadOnlyOverWifi: Preference<Boolean> = preferenceStore.getBoolean(
@@ -56,8 +56,7 @@ class DownloadPreferences(
 
     val parallelPageLimit: Preference<Int> = preferenceStore.getInt("download_parallel_page_limit", 5)
 
-    fun chapterLimit(sourceId: Long): Preference<Int> =
-        preferenceStore.getInt("yomi_parallel_chapters_$sourceId", 1)
+    val parallelChapterLimit: Preference<Int> = preferenceStore.getInt("yomi_parallel_chapters", 1)
 
     companion object {
         private const val REMOVE_EXCLUDE_CATEGORIES_PREF_KEY = "remove_exclude_categories"

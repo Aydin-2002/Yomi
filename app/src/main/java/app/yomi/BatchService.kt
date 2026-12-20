@@ -55,7 +55,6 @@ class BatchService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val domains = ConcurrentHashMap<String, Mutex>()
     private var work: Job? = null
-    private val failures = AtomicInteger()
     private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?) = null
@@ -248,18 +247,16 @@ class BatchService : Service() {
                     ) {
                         result = Check(Status.SKIP, "Changed during check")
                     } else {
-                        if (result.status == Status.PASS) failures.set(0)
-                        if (result.status == Status.FAIL && failures.incrementAndGet() >= 5) {
-                            failures.set(0)
-                            store.batch.update {
-                                it.copy(paused = true, message = "Repeated failures • check connection")
-                            }
+                        if (result.status == Status.FAIL) {
                             checkpoint()
-                        }
-                        if (mode != Mode.ONE && remove && result.status == Status.FAIL && checks.isNotEmpty() &&
-                            checks.all { it.status == Status.FAIL && it.attempt == 3 }
-                        ) {
-                            result = removeIfSafe(ext, result)
+                            result = when {
+                                mode == Mode.ONE -> result.kept("Single check")
+                                !remove -> result.kept("Auto-remove off")
+                                checks.isEmpty() || checks.size != sources.size ||
+                                    checks.any { it.status != Status.FAIL || it.attempt < 3 } ->
+                                    result.kept("Incomplete checks")
+                                else -> removeIfSafe(ext, result)
+                            }
                         }
                         if (key !in store.locked.value || result.status == Status.REMOVED) store.record(ext, result)
                     }
@@ -276,15 +273,18 @@ class BatchService : Service() {
         }
     }
 
+    private fun Check.kept(reason: String) = copy(detail = "$detail • Kept: $reason")
+
     private fun removeIfSafe(ext: Extension.Loaded, result: Check): Check = synchronized(store) {
         val key = ext.pkgName
-        if (ext.isShared || isPackageInstalled(key)) return result.copy(detail = "Shared install • kept")
-        if (key in store.locked.value || !store.batch.value.busy || store.batch.value.paused || !online()) return result
+        if (ext.isShared || isPackageInstalled(key)) return result.kept("Shared install")
+        if (key in store.locked.value) return result.kept("Locked")
+        if (!store.batch.value.busy || store.batch.value.paused || !online()) return result.kept("Interrupted")
         if (ExtensionLoader.removeCheckedPrivate(this, ext)) {
             ExtensionInstallReceiver.notifyRemoved(this, key)
             result.copy(status = Status.REMOVED)
         } else {
-            result.copy(detail = "Removal skipped")
+            result.kept("Package changed or delete failed")
         }
     }
 

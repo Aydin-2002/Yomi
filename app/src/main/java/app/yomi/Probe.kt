@@ -55,6 +55,8 @@ internal class Probe(
                     "login required|log in to|sign in to|authentication required|payment required|subscription required",
                     RegexOption.IGNORE_CASE,
                 ).containsMatchIn(message) || http == 402 -> "Login or payment required"
+            chain.any { it is javax.net.ssl.SSLHandshakeException || it is java.security.cert.CertificateException } ||
+                message.contains("chain validation failed", true) -> "TLS certificate error"
             http != null -> "HTTP $http"
             this is SampleError -> this.message.orEmpty()
             this is java.net.SocketTimeoutException || message.contains("Timed out") -> "Timeout"
@@ -80,7 +82,7 @@ internal class Probe(
                     trace += "Popular • $issue"
                     stage("Latest") { source.getLatestUpdates(1).mangas.ifEmpty { throw SampleError("Empty catalog") } }
                 }
-                val manga = titles[(attempt - 1) % titles.size]
+                val manga = titles[(attempt - 1).mod(titles.size)]
                 val update = stage("Details & chapters") {
                     source.getMangaUpdate(manga, emptyList(), true, true).also {
                         if (it.manga.title.isBlank() && manga.title.isBlank()) throw SampleError("No manga details")
@@ -91,7 +93,7 @@ internal class Probe(
                     it.chapter_number in 1f..10f ||
                         Regex("""(?i)^(?:ch(?:apter)?\.?\s*)?0*(?:10|[1-9])\b""").containsMatchIn(it.name)
                 }.ifEmpty { update.chapters.takeLast(10) }
-                val chapter = early[(attempt - 1) % early.size]
+                val chapter = early[(attempt - 1).mod(early.size)]
                 val page = stage("Pages") {
                     source.getPageList(chapter).firstOrNull() ?: throw SampleError("No pages")
                 }

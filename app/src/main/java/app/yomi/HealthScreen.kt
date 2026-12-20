@@ -398,7 +398,10 @@ private fun summary(b: Batch): String {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(if (row.locked) "Locked" else row.check.status.label)
-                Text(row.check.trace.ifBlank { row.check.detail }, style = MaterialTheme.typography.bodyMedium)
+                Text(row.check.detail)
+                if (row.check.trace.isNotBlank()) {
+                    Text(row.check.trace, style = MaterialTheme.typography.bodyMedium)
+                }
                 if (source != null) {
                     TextButton(onClick = {
                         close()

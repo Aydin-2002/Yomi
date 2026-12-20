@@ -281,7 +281,7 @@ class Downloader(
         owner: Job,
     ) = launch(Dispatchers.IO) {
         val slots = Semaphore(downloadPreferences.parallelPageLimit.get().coerceIn(1, 15))
-        val chapters = Semaphore(downloadPreferences.chapterLimit(source.id).get().coerceIn(1, 5))
+        val chapters = Semaphore(downloadPreferences.parallelChapterLimit.get().coerceIn(1, 5))
         while (true) {
             chapters.acquire()
             // A canceled job can mark a chapter as downloading after it's been reset, so that counts as waiting too
@@ -514,7 +514,6 @@ class Downloader(
             if (error is CancellationException) throw error
             if (error is HttpException && error.code == 429) {
                 download.status = Download.State.ERROR
-                downloadPreferences.chapterLimit(download.source.id).set(1)
                 throw error
             }
             // If the page list threw, it will resume here
