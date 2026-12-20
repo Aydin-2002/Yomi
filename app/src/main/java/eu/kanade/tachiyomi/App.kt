@@ -127,7 +127,10 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
 
         // The graph and the code after it read the default preferences straight away. Loading them takes a disk
         // read, so start it on another thread while the graph is built; the first read then waits less or not at all
-        thread(name = "PreferencesPreload") { PreferenceManager.getDefaultSharedPreferences(this) }
+        thread(name = "PreferencesPreload") {
+            PreferenceManager.getDefaultSharedPreferences(this)
+            getSharedPreferences("yomi.access", android.content.Context.MODE_PRIVATE)
+        }
         // The first use of Dispatchers.Main finds its factory with a ServiceLoader, which reads the APK
         thread(name = "MainDispatcherPreload") { Dispatchers.Main }
 

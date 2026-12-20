@@ -49,6 +49,8 @@ internal data class PrivateBook(
     val customCover: String? = null,
     val pending: Long? = null,
     val failed: Boolean = false,
+    val cover: String? = null,
+    val archived: Boolean = false,
 )
 
 @Serializable
@@ -78,10 +80,14 @@ class PrivateLibrary(
 
     internal suspend fun load(): Shelf = writer.withLock {
         val shelf = read()
-        val live = shelf.books.flatMap { it.pages.values.flatten() + listOfNotNull(it.customCover) }.toHashSet()
+        val live = shelf.books.flatMap {
+            it.pages.values.flatten() + listOfNotNull(it.customCover, it.cover)
+        }.toHashSet()
         if (index.isFile) dir.listFiles()?.filter { it.name.length == 36 && it.name !in live }?.forEach { it.delete() }
         shelf
     }
+
+    internal suspend fun snapshot(): Shelf = writer.withLock { read() }
 
     private fun read(): Shelf {
         if (!index.exists() && !File(dir, "index.bak").exists()) return Shelf()
@@ -189,6 +195,13 @@ class PrivateLibrary(
             categories(),
             pages = pages,
             customCover = cover,
+            cover = if (cover == null) {
+                covers.getCoverFile(manga.thumbnailUrl)?.takeIf { it.isFile }?.inputStream()?.use {
+                    store(it.pageBytes())
+                }
+            } else {
+                null
+            },
             pending = manga.id,
         )
         checkIdle(manga)
@@ -306,7 +319,7 @@ class PrivateLibrary(
         )
         val updated = shelf.copy(books = shelf.books.filterNot { it.id == id })
         save(updated)
-        (book.pages.values.flatten() + listOfNotNull(book.customCover)).forEach { File(dir, it).delete() }
+        (book.pages.values.flatten() + listOfNotNull(book.customCover, book.cover)).forEach { File(dir, it).delete() }
         updated
     }
 
@@ -367,7 +380,11 @@ class PrivateLibrary(
         }
         val urls = entries.mapTo(hashSetOf()) { it.url }
         manga.chapters = entries + retained.filterKeys { it !in urls }.values
-        return book.copy(failed = false, pages = downloadsByUrl)
+        return book.copy(
+            failed = false,
+            pages = downloadsByUrl,
+            cover = if (target == null) book.cover else null,
+        )
     }
 
     internal suspend fun pageList(book: PrivateBook, chapter: BackupChapter): List<Page> =
@@ -384,13 +401,41 @@ class PrivateLibrary(
 
     internal fun local(key: String) = VaultCrypto.read(File(dir, key))
 
-    internal suspend fun download(book: PrivateBook, chapter: BackupChapter): PrivateBook {
+    internal suspend fun ordinary() = repository.getLibraryManga()
+
+    internal suspend fun cover(book: PrivateBook): ByteArray {
+        (book.customCover ?: book.cover)?.let { return local(it) }
+        val host = source(book.manga.source)
+        val request = okhttp3.Request.Builder()
+            .url(checkNotNull(book.manga.thumbnailUrl))
+            .headers(host.headers)
+            .cacheControl(okhttp3.CacheControl.Builder().noStore().build())
+            .build()
+        return host.client.newCall(request).execute().use {
+            check(it.isSuccessful)
+            it.body.byteStream().pageBytes()
+        }
+    }
+
+    internal suspend fun download(
+        book: PrivateBook,
+        chapter: BackupChapter,
+        progress: suspend (Int) -> Unit,
+    ): Shelf {
         require(chapter.url !in book.pages)
-        val keys = pageList(book, chapter).map { page ->
+        val pages = pageList(book, chapter)
+        val keys = pages.mapIndexed { index, page ->
+            progress(index * 100 / pages.size)
             currentCoroutineContext().ensureActive()
             store(fetch(book, page))
         }
-        return book.copy(pages = book.pages + (chapter.url to keys))
+        currentCoroutineContext().ensureActive()
+        return edit { shelf ->
+            val entry = shelf.books.single { it.id == book.id && !it.archived && it.pending == null }
+            check(entry.manga.source == book.manga.source && entry.manga.url == book.manga.url)
+            check(entry.manga.chapters.any { it.url == chapter.url })
+            shelf.replace(entry.copy(pages = entry.pages + (chapter.url to keys)))
+        }
     }
 
     companion object {

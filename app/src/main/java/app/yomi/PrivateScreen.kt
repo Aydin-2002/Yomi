@@ -1,21 +1,22 @@
 package app.yomi
 
-import android.graphics.BitmapFactory
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -23,12 +24,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -37,14 +39,20 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SManga
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import mihon.app.di.appGraph
-import tachiyomi.domain.manga.model.Manga
+import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.automirroredrounded.ArrowBack
+import mihon.icons.materialsymbols.rounded.Add
+import mihon.icons.materialsymbols.rounded.Delete
+import mihon.icons.materialsymbols.rounded.Folder
+import mihon.icons.materialsymbols.rounded.MoreVert
 
 @Composable
 internal fun PrivateScreen(close: () -> Unit) {
@@ -74,32 +82,51 @@ private fun PrivateContents(close: () -> Unit) {
     val graph = LocalContext.current.appGraph
     val library = remember { graph.privateLibrary }
     val scope = rememberCoroutineScope()
+    val queue = remember { PrivateQueue() }
     var shelf by remember { mutableStateOf(Shelf()) }
     var selected by remember { mutableStateOf<String?>(null) }
     var chapter by remember { mutableStateOf<String?>(null) }
     var group by remember { mutableStateOf<String?>(null) }
-    var name by remember { mutableStateOf("") }
-    var publicBooks by remember { mutableStateOf<List<Manga>?>(null) }
-    var moving by remember { mutableStateOf<Manga?>(null) }
-    var restoring by remember { mutableStateOf(false) }
+    var screen by remember { mutableStateOf(PRIVATE_HOME) }
+    var dialog by remember { mutableStateOf("") }
+    var menu by remember { mutableStateOf(false) }
+    var selection by remember { mutableStateOf(emptySet<String>()) }
+    var public by remember { mutableStateOf<PublicShelf?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var refreshId by remember { mutableIntStateOf(0) }
     var targets by remember { mutableStateOf<List<Pair<Long, String>>?>(null) }
     var matches by remember { mutableStateOf<List<Pair<Long, SManga>>?>(null) }
     val book = shelf.books.find { it.id == selected }
 
-    fun run(action: suspend () -> Shelf) {
+    fun reload() {
+        refreshId++
+    }
+
+    LaunchedEffect(refreshId) {
+        try {
+            shelf = withContext(Dispatchers.IO) { if (refreshId == 0) library.load() else library.snapshot() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            error = "Could not read the private library. Keep app data and try again."
+        }
+    }
+    queue.Process(library, shelf, ::reload)
+
+    fun run(action: suspend () -> Unit) {
         if (busy) return
         busy = true
         error = ""
         scope.launch {
             try {
-                shelf = withContext(Dispatchers.IO) { action() }
+                withContext(Dispatchers.IO) { action() }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                error = "Could not finish. Check source, downloads and storage. Reopen to check pending moves."
+                error = "Could not finish. Check sources, storage and pending moves. Completed moves are kept."
             } finally {
+                reload()
                 busy = false
             }
         }
@@ -107,292 +134,287 @@ private fun PrivateContents(close: () -> Unit) {
 
     fun back() {
         when {
-            moving != null -> moving = null
-            restoring -> restoring = false
-            chapter != null -> chapter = null
+            busy -> return
+            selection.isNotEmpty() -> selection = emptySet()
+            chapter != null -> {
+                chapter = null
+                reload()
+            }
             matches != null -> matches = null
             targets != null -> targets = null
-            publicBooks != null -> publicBooks = null
+            public != null -> public = null
             selected != null -> selected = null
+            screen == PRIVATE_QUEUE || screen == PRIVATE_CATEGORIES -> screen = PRIVATE_MORE
+            screen != PRIVATE_HOME -> screen = PRIVATE_HOME
             else -> close()
         }
         error = ""
     }
 
-    LaunchedEffect(library) { run { library.load() } }
-    androidx.activity.compose.BackHandler { back() }
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = ::back) { Text("Back") }
-            TextButton(onClick = close) { Text("Lock") }
-            if (busy) CircularProgressIndicator()
+    fun guard(ids: Set<String>, action: () -> Unit) {
+        if (queue.tasks.any { it.id in ids }) {
+            error = "Finish or cancel downloads for these titles first."
+        } else if (shelf.books.any { it.id in ids && it.pending != null }) {
+            error = "Finish pending moves first."
+        } else {
+            action()
         }
-        if (error.isNotEmpty()) Text(error)
-        if (busy) return@Column
-        val chosen = moving
-        when {
-            chosen != null -> {
-                Text("Move “${chosen.title}” and its downloads into encrypted app storage?")
-                Text("Uninstalling Yomi deletes private data. Earlier backups are unchanged.")
-                TextButton(onClick = {
-                    moving = null
-                    publicBooks = null
-                    run { library.hide(chosen) }
-                }) { Text("Move to private") }
-            }
-            publicBooks != null -> LazyColumn {
-                items(publicBooks.orEmpty(), key = { it.id }) { manga ->
-                    TextButton(onClick = { moving = manga }) { Text(manga.title) }
+    }
+
+    BackHandler { back() }
+    val part = chapter
+    if (book != null && part != null) {
+        PrivateReader(library, book, part, ::back)
+        return
+    }
+
+    when (dialog) {
+        IMPORT -> PrivatePrompt(
+            "Move ${selection.size} to private?",
+            "Titles and downloads move into encrypted app storage. Uninstalling deletes private data. " +
+                "Earlier backups are unchanged.",
+            "Move",
+            { dialog = "" },
+        ) {
+            val chosen = public?.books.orEmpty().filter { it.id.toString() in selection }
+            selection = emptySet()
+            public = null
+            group = null
+            dialog = ""
+            run {
+                for (entry in chosen) {
+                    currentCoroutineContext().ensureActive()
+                    library.hide(entry.manga)
                 }
             }
-            book == null -> {
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    TextButton(onClick = {
-                        run {
-                            val list = graph.getFavorites.await().sortedBy { it.title.lowercase() }
-                            withContext(Dispatchers.Main) { publicBooks = list }
-                            shelf
-                        }
-                    }) { Text("Move from library") }
-                    TextButton(onClick = {
-                        run {
-                            library.edit { old ->
-                                old.copy(
-                                    books = old.books.map {
-                                        if (it.pending != null) return@map it
-                                        try {
-                                            library.refresh(it)
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (_: Exception) {
-                                            it.copy(failed = true)
-                                        }
-                                    },
-                                )
-                            }
-                        }
-                    }) { Text("Update private library") }
-                }
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    TextButton(onClick = { group = null }) { Text(if (group == null) "• All" else "All") }
-                    shelf.groups.forEach { item ->
-                        TextButton(onClick = { group = item }) { Text(if (group == item) "• $item" else item) }
+        }
+        REMOVE -> PrivateRemove(selection.size, { dialog = "" }) { restore, titles, chapters ->
+            val ids = selection
+            dialog = ""
+            selection = emptySet()
+            run {
+                if (restore) {
+                    for (id in ids) {
+                        currentCoroutineContext().ensureActive()
+                        library.restore(id)
+                    }
+                } else {
+                    library.edit { old ->
+                        old.copy(
+                            books = old.books.mapNotNull {
+                                when {
+                                    it.id !in ids || it.pending != null -> it
+                                    titles && (chapters || it.pages.isEmpty()) -> null
+                                    titles -> it.copy(archived = true)
+                                    else -> it.copy(pages = emptyMap())
+                                }
+                            },
+                        )
                     }
                 }
-                OutlinedTextField(name, { name = it }, label = { Text("Category name") }, singleLine = true)
-                Row {
-                    fun change(old: String?, new: String?) {
-                        if (new != null && (new.isBlank() || new in shelf.groups)) return
-                        name = ""
-                        group = null
-                        run {
-                            library.edit { current ->
-                                current.copy(
-                                    groups = current.groups.filterNot { it == old } + listOfNotNull(new),
-                                    books = current.books.map {
-                                        if (old == null || old !in it.groups) {
-                                            it
-                                        } else {
-                                            it.copy(groups = (it.groups - old) + listOfNotNull(new))
-                                        }
-                                    },
-                                )
-                            }
-                        }
-                    }
-                    TextButton(onClick = { change(null, name.trim()) }) { Text("Create") }
-                    if (group != null) {
-                        TextButton(onClick = { change(group, name.trim()) }) { Text("Rename") }
-                        TextButton(onClick = { change(group, null) }) { Text("Delete category") }
+            }
+        }
+        ASSIGN -> PrivateAssign(shelf.groups, { dialog = "" }) { plus, minus ->
+            val ids = selection
+            selection = emptySet()
+            dialog = ""
+            run {
+                library.edit { old ->
+                    old.copy(
+                        books = old.books.map {
+                            if (it.id in ids) it.copy(groups = (it.groups + plus) - minus) else it
+                        },
+                    )
+                }
+            }
+        }
+    }
+    val top = public == null && book == null && selection.isEmpty() &&
+        (screen == PRIVATE_HOME || screen == PRIVATE_MORE)
+    val title = when {
+        selection.isNotEmpty() -> selection.size.toString()
+        public != null -> IMPORT
+        matches != null || targets != null -> "Migrate"
+        book != null -> book.manga.title
+        else -> screen
+    }
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 60.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = ::back) { Icon(MaterialSymbols.AutoMirroredRounded.ArrowBack, "Back") }
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1)
+            when {
+                selection.isNotEmpty() && public != null -> {
+                    TextButton(onClick = { dialog = IMPORT }) { Text("Move") }
+                }
+                selection.isNotEmpty() -> {
+                    IconButton(onClick = { dialog = ASSIGN }) { Icon(MaterialSymbols.Rounded.Folder, ASSIGN) }
+                    IconButton(onClick = { guard(selection) { dialog = REMOVE } }) {
+                        Icon(MaterialSymbols.Rounded.Delete, REMOVE)
                     }
                 }
-                LazyColumn {
-                    items(
-                        shelf.books.filter {
-                            val active = group
-                            active == null || active in it.groups
-                        }.sortedBy { it.manga.title },
-                    ) { item ->
-                        TextButton(onClick = { selected = item.id }) {
-                            Text(
-                                item.manga.title + when {
-                                    item.pending != null -> " • Move incomplete"
-                                    item.failed -> " • Update failed"
-                                    else -> ""
+                book != null && book.pending == null && targets == null -> Box {
+                    IconButton(onClick = { menu = true }) { Icon(MaterialSymbols.Rounded.MoreVert, "More") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Migrate") },
+                            onClick = {
+                                menu = false
+                                guard(setOf(book.id)) {
+                                    run {
+                                        val list = graph.sourceManager.getOnlineSources().map {
+                                            it.id to "${it.name} (${it.lang})"
+                                        }.sortedBy { it.second.lowercase() }
+                                        withContext(Dispatchers.Main) { targets = list }
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+                top && screen == PRIVATE_HOME -> {
+                    IconButton(onClick = {
+                        run {
+                            val list = library.ordinary().distinctBy { it.id }.sortedBy { it.manga.title.lowercase() }
+                            val categories = graph.getCategories.await()
+                            withContext(Dispatchers.Main) { public = PublicShelf(list, categories) }
+                        }
+                    }) { Icon(MaterialSymbols.Rounded.Add, IMPORT) }
+                }
+            }
+            if (top) TextButton(onClick = close) { Text("Lock") }
+        }
+        if (error.isNotEmpty()) Text(error, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error)
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        Column(Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                busy && (!top || screen != PRIVATE_HOME) -> Unit
+                book == null && screen == PRIVATE_MORE -> PrivateMore { screen = it }
+                book == null && screen == PRIVATE_QUEUE -> QueueList(queue, shelf) { id ->
+                    run {
+                        library.edit { old ->
+                            old.replace(old.books.single { it.id == id }.copy(archived = false))
+                        }
+                    }
+                }
+                book == null && screen == PRIVATE_CATEGORIES -> PrivateCategories(shelf.groups) { old, new ->
+                    group = null
+                    run {
+                        library.edit { current ->
+                            current.copy(
+                                groups = current.groups.filterNot { it == old } + listOfNotNull(new),
+                                books = current.books.map {
+                                    if (old == null || old !in it.groups) {
+                                        it
+                                    } else {
+                                        it.copy(groups = (it.groups - old) + listOfNotNull(new))
+                                    }
                                 },
                             )
                         }
                     }
                 }
-            }
-            book.pending != null -> {
-                Text("Move incomplete. The ordinary copy may still be visible.")
-                Text("Stop downloads and library updates before retrying.")
-                TextButton(onClick = { run { library.retryMove(book.id) } }) { Text("Retry move") }
-            }
-            restoring -> {
-                Text("Move back? Downloads become visible immediately, even if interrupted. Activity will be public.")
-                TextButton(onClick = {
-                    restoring = false
-                    selected = null
-                    run { library.restore(book.id) }
-                }) { Text("Move to regular library") }
-            }
-            chapter != null -> PrivateReader(library, book, checkNotNull(chapter))
-            matches != null -> LazyColumn {
-                item { Text("Choose the replacement title. Reading progress will be matched by chapter number.") }
-                items(matches.orEmpty()) { match ->
-                    TextButton(onClick = {
-                        matches = null
-                        targets = null
+
+                book == null -> PrivateGrid(
+                    library, shelf, public, group,
+                    choose = { if (!busy) group = it },
+                    selection = selection,
+                    toggle = {
+                        if (!busy) selection = if (it in selection) selection - it else selection + it
+                    },
+                    open = { if (!busy) selected = it },
+                    refresh = {
+                        val active = group
                         run {
-                            library.edit { old ->
-                                check(
-                                    old.books.none {
-                                        it.manga.source == match.first && it.manga.url == match.second.url
-                                    },
-                                )
-                                old.replace(library.refresh(old.books.single { it.id == book.id }, match))
+                            val entries = library.snapshot().books.filter {
+                                it.pending == null && !it.archived && (active == null || active in it.groups)
                             }
-                        }
-                    }) { Text(match.second.title) }
-                }
-            }
-            targets != null -> LazyColumn {
-                items(targets.orEmpty()) { target ->
-                    TextButton(onClick = {
-                        run {
-                            val source = checkNotNull(graph.sourceManager.get(target.first))
-                            val results = source.getSearchManga(1, book.manga.title, source.getFilterList())
-                            withContext(Dispatchers.Main) { matches = results.mangas.map { target.first to it } }
-                            shelf
-                        }
-                    }) { Text(target.second) }
-                }
-            }
-            else -> {
-                Text(book.manga.title)
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    TextButton(onClick = { restoring = true }) { Text("Move back") }
-                    TextButton(onClick = {
-                        run {
-                            val list = graph.sourceManager.getOnlineSources().map {
-                                it.id to "${it.name} (${it.lang})"
-                            }
-                            withContext(Dispatchers.Main) { targets = list }
-                            shelf
-                        }
-                    }) { Text("Migrate") }
-                    shelf.groups.forEach { item ->
-                        TextButton(onClick = {
-                            run {
+                            for (entry in entries) {
+                                currentCoroutineContext().ensureActive()
+                                val refreshed = try {
+                                    library.refresh(entry)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    null
+                                }
                                 library.edit { old ->
-                                    val entry = old.books.single { it.id == book.id }
-                                    val groups = if (item in entry.groups) entry.groups - item else entry.groups + item
-                                    old.replace(entry.copy(groups = groups))
+                                    val current = old.books.single { it.id == entry.id }
+                                    val updated = if (refreshed == null ||
+                                        !refreshed.manga.chapters.map { it.url }.containsAll(current.pages.keys)
+                                    ) {
+                                        current.copy(failed = true)
+                                    } else {
+                                        refreshed.copy(pages = current.pages)
+                                    }
+                                    old.replace(updated)
                                 }
                             }
-                        }) { Text(if (item in book.groups) "✓ $item" else item) }
+                        }
+                    },
+                    updating = busy,
+                )
+                book.pending != null -> {
+                    Text("Move incomplete. The ordinary copy may still be visible.", Modifier.padding(16.dp))
+                    TextButton(onClick = { run { library.retryMove(book.id) } }) { Text("Retry move") }
+                }
+                matches != null -> LazyColumn {
+                    item {
+                        Text(
+                            if (matches.isNullOrEmpty()) {
+                                "No matches"
+                            } else {
+                                "Choose a replacement. Progress is matched by chapter number."
+                            },
+                            Modifier.padding(16.dp),
+                        )
+                    }
+                    items(matches.orEmpty()) { match ->
+                        TextButton(onClick = {
+                            matches = null
+                            targets = null
+                            run {
+                                library.edit { old ->
+                                    check(
+                                        old.books.none {
+                                            it.manga.source == match.first && it.manga.url == match.second.url
+                                        },
+                                    )
+                                    old.replace(library.refresh(old.books.single { it.id == book.id }, match))
+                                }
+                            }
+                        }) { Text(match.second.title) }
                     }
                 }
-                LazyColumn {
-                    items(book.manga.chapters) { part ->
-                        Row(Modifier.fillMaxWidth()) {
-                            TextButton(onClick = { chapter = part.url }, modifier = Modifier.weight(1f)) {
-                                Text(if (part.read) "✓ ${part.name}" else part.name)
+                targets != null -> LazyColumn {
+                    items(targets.orEmpty()) { target ->
+                        TextButton(onClick = {
+                            run {
+                                val source = checkNotNull(graph.sourceManager.get(target.first))
+                                val results = source.getSearchManga(1, book.manga.title, source.getFilterList())
+                                withContext(Dispatchers.Main) { matches = results.mangas.map { target.first to it } }
                             }
-                            if (part.url in book.pages) {
-                                Text("Offline")
-                            } else {
-                                TextButton(onClick = {
-                                    run {
-                                        library.edit { old ->
-                                            val entry = old.books.single { it.id == book.id }
-                                            old.replace(library.download(entry, part))
-                                        }
-                                    }
-                                }) { Text("Download") }
+                        }) { Text(target.second) }
+                    }
+                }
+                else -> PrivateDetails(
+                    library,
+                    book,
+                    queue,
+                    read = { chapter = it },
+                    delete = { url ->
+                        run {
+                            library.edit { old ->
+                                val current = old.books.single { it.id == book.id }
+                                old.replace(current.copy(pages = current.pages - url))
                             }
                         }
-                    }
-                }
+                    },
+                )
             }
         }
-    }
-}
-
-@Composable
-private fun PrivateReader(library: PrivateLibrary, book: PrivateBook, url: String) {
-    val chapter = book.manga.chapters.single { it.url == url }
-    val local = book.pages[url]
-    var remote by remember { mutableStateOf<List<Page>>(emptyList()) }
-    var index by remember { mutableStateOf(chapter.lastPageRead.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()) }
-    var bitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-    var failed by remember { mutableStateOf(false) }
-    val count = local?.size ?: remote.size
-    var ready by remember { mutableStateOf(false) }
-    LaunchedEffect(index) {
-        ready = false
-        val current = index
-        bitmap = null
-        failed = false
-        try {
-            if (local == null && remote.isEmpty()) {
-                remote = withContext(Dispatchers.IO) { library.pageList(book, chapter) }
-            }
-            val total = local?.size ?: remote.size
-            if (index >= total) {
-                index = 0
-                return@LaunchedEffect
-            }
-            bitmap = withContext(Dispatchers.IO) {
-                val data = if (local != null) library.local(local[index]) else library.fetch(book, remote[index])
-                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(data, 0, data.size, options)
-                while (options.outWidth / options.inSampleSize.coerceAtLeast(1) > 2048 ||
-                    options.outHeight / options.inSampleSize.coerceAtLeast(1) > 8192
-                ) {
-                    options.inSampleSize = options.inSampleSize.coerceAtLeast(1) * 2
-                }
-                options.inJustDecodeBounds = false
-                checkNotNull(BitmapFactory.decodeByteArray(data, 0, data.size, options))
-            }
-            withContext(Dispatchers.IO) {
-                library.edit { old ->
-                    val saved = old.books.single { it.id == book.id }.manga.chapters.single { it.url == url }
-                    saved.lastPageRead = current.toLong()
-                    if (current == total - 1) saved.read = true
-                    old
-                }
-            }
-            chapter.lastPageRead = index.toLong()
-            if (current == total - 1) chapter.read = true
-            ready = true
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            failed = true
-        }
-    }
-    Column(Modifier.fillMaxSize()) {
-        Row {
-            TextButton(onClick = { index-- }, enabled = (ready || failed) && index > 0) { Text("Previous") }
-            Text("${index + 1} / $count")
-            TextButton(onClick = { index++ }, enabled = (ready || failed) && index + 1 < count) { Text("Next") }
-        }
-        if (failed) Text("Could not load or save this page.")
-        androidx.compose.runtime.key(index) {
-            val scroll = rememberScrollState()
-            bitmap?.let { page ->
-                Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
-                    Image(
-                        page.asImageBitmap(),
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxWidth(),
-                        contentScale = androidx.compose.ui.layout.ContentScale.FillWidth,
-                    )
-                }
-            }
-        }
+        if (top) PrivateBottom(screen) { if (!busy) screen = it }
     }
 }
