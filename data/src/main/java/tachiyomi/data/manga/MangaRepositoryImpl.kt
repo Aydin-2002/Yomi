@@ -65,6 +65,13 @@ class MangaRepositoryImpl(
             .subscribeToOneOrNull()
     }
 
+    override suspend fun getFavoriteSourceIds(): Set<Long> {
+        return database.mangaQueries
+            .getSourceIdWithFavoriteCount { sourceId, _ -> sourceId }
+            .awaitAsList()
+            .toSet()
+    }
+
     override suspend fun getFavorites(): List<Manga> {
         return database.mangaQueries
             .getFavorites(MangaMapper::mapManga)

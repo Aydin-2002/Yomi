@@ -14,8 +14,6 @@ import eu.kanade.tachiyomi.source.SourceFactory
 import eu.kanade.tachiyomi.util.lang.Hash
 import eu.kanade.tachiyomi.util.storage.copyAndSetReadOnlyTo
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
@@ -130,6 +128,7 @@ internal object ExtensionLoader {
     suspend fun loadExtensions(
         context: Context,
         alreadyLoaded: Map<String, Extension.Loaded> = emptyMap(),
+        priorityPackages: Set<String> = emptySet(),
     ): List<Extension.Installed> {
         val trustExtension = context.appGraph.trustExtension
         val sourcePreferences = context.appGraph.sourcePreferences
@@ -182,23 +181,19 @@ internal object ExtensionLoader {
 
         if (extPkgs.isEmpty()) return emptyList()
 
-        // Load each extension concurrently and wait for completion
         return withContext(Dispatchers.IO) {
-            extPkgs
-                .map {
-                    async {
-                        loadExtensionCatching(
-                            context = context,
-                            extensionInfo = it,
-                            trustExtension = trustExtension,
-                            stores = stores,
-                            enabledContentWarnings = enabledContentWarnings,
-                            applyContentWarningsToInstalled = applyContentWarningsToInstalled,
-                            alreadyLoaded = alreadyLoaded[it.packageInfo.packageName],
-                        )
-                    }
-                }
-                .awaitAll()
+            val workers = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(2, 4)
+            loadInPriorityOrder(extPkgs, workers, { it.packageInfo.packageName in priorityPackages }) { info ->
+                loadExtensionCatching(
+                    context = context,
+                    extensionInfo = info,
+                    trustExtension = trustExtension,
+                    stores = stores,
+                    enabledContentWarnings = enabledContentWarnings,
+                    applyContentWarningsToInstalled = applyContentWarningsToInstalled,
+                    alreadyLoaded = alreadyLoaded[info.packageInfo.packageName],
+                )
+            }
         }
     }
 
@@ -399,6 +394,7 @@ internal object ExtensionLoader {
         // changed and it still passes, so keep the sources that are already registered for it.
         if (alreadyLoaded != null &&
             alreadyLoaded.versionCode == versionCode &&
+            alreadyLoaded.signatures == signatures &&
             alreadyLoaded.isShared == extensionInfo.isShared
         ) {
             return alreadyLoaded.copy(store = store)
