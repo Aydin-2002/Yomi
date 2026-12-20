@@ -71,6 +71,7 @@ import tachiyomi.domain.source.model.SourceNotInstalledException
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
 import java.io.File
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.atomics.AtomicBoolean
@@ -171,12 +172,12 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
         val listToUpdate = if (categoryId != -1L) {
             libraryManga.filter { categoryId in it.categories }
         } else {
-            val includedCategories = libraryPreferences.updateCategories.get().map { it.toLong() }
-            val excludedCategories = libraryPreferences.updateCategoriesExclude.get().map { it.toLong() }
+            val includedCategories = libraryPreferences.updateCategories.get().mapTo(hashSetOf()) { it.toLong() }
+            val excludedCategories = libraryPreferences.updateCategoriesExclude.get().mapTo(hashSetOf()) { it.toLong() }
 
             libraryManga.filter {
-                val included = includedCategories.isEmpty() || it.categories.intersect(includedCategories).isNotEmpty()
-                val excluded = it.categories.intersect(excludedCategories).isNotEmpty()
+                val included = includedCategories.isEmpty() || it.categories.any { id -> id in includedCategories }
+                val excluded = it.categories.any { id -> id in excludedCategories }
                 included && !excluded
             }
         }
@@ -252,8 +253,8 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
         val semaphore = Semaphore(5)
         val progressCount = AtomicInt(0)
         val currentlyUpdatingManga = CopyOnWriteArrayList<Manga>()
-        val newUpdates = CopyOnWriteArrayList<Pair<Manga, Array<Chapter>>>()
-        val failedUpdates = CopyOnWriteArrayList<Pair<Manga, String?>>()
+        val newUpdates = ConcurrentLinkedQueue<Pair<Manga, Array<Chapter>>>()
+        val failedUpdates = ConcurrentLinkedQueue<Pair<Manga, String?>>()
         val hasDownloads = AtomicBoolean(false)
         val timeZone = TimeZone.currentSystemDefault()
         val fetchWindow = fetchInterval.getWindow(Clock.System.now().toLocalDateTime(timeZone).date, timeZone)
@@ -269,7 +270,7 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
                                 ensureActive()
 
                                 // Don't continue to update if manga is not in library
-                                if (getManga.await(manga.id)?.favorite != true) {
+                                if (!getManga.isCurrentFavorite(manga)) {
                                     return@forEach
                                 }
 
@@ -324,7 +325,7 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
         notifier.cancelProgressNotification()
 
         if (newUpdates.isNotEmpty()) {
-            notifier.showUpdateNotifications(newUpdates)
+            notifier.showUpdateNotifications(newUpdates.toList())
             if (hasDownloads.load()) {
                 downloadManager.startDownloads()
             }
@@ -333,7 +334,7 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
         if (inputData.getBoolean("yomi.showFailures", false)) {
             app.yomi.ManualUpdates.finish(failedUpdates.map { it.first.id })
         } else if (failedUpdates.isNotEmpty()) {
-            val errorFile = writeErrorFile(failedUpdates)
+            val errorFile = writeErrorFile(failedUpdates.toList())
             notifier.showUpdateErrorNotification(
                 failedUpdates.size,
                 errorFile.getUriCompat(context),

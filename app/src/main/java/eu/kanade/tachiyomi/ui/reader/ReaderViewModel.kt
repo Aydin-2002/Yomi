@@ -233,12 +233,15 @@ class ReaderViewModel(
         val selectedChapter = chapters.find { it.id == chapterId }
             ?: error("Requested chapter of id $chapterId not found in chapter list")
 
+        val skipRead = readerPreferences.skipRead.get()
+        val skipFiltered = readerPreferences.skipFiltered.get()
         val chaptersForReader = when {
-            (readerPreferences.skipRead.get() || readerPreferences.skipFiltered.get()) -> {
-                val filteredChapters = chapters.filterNot {
+            skipRead || skipFiltered -> {
+                chapters.filterNot {
                     when {
-                        readerPreferences.skipRead.get() && it.read -> true
-                        readerPreferences.skipFiltered.get() -> {
+                        it.id == chapterId -> false
+                        skipRead && it.read -> true
+                        skipFiltered -> {
                             (manga.unreadFilterRaw == Manga.CHAPTER_SHOW_READ && !it.read) ||
                                 (manga.unreadFilterRaw == Manga.CHAPTER_SHOW_UNREAD && it.read) ||
                                 (
@@ -266,12 +269,6 @@ class ReaderViewModel(
                         }
                         else -> false
                     }
-                }
-
-                if (filteredChapters.any { it.id == chapterId }) {
-                    filteredChapters
-                } else {
-                    filteredChapters + listOf(selectedChapter)
                 }
             }
             else -> chapters

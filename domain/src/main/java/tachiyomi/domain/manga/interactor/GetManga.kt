@@ -12,6 +12,8 @@ class GetManga(
     private val mangaRepository: MangaRepository,
 ) {
 
+    suspend fun isCurrentFavorite(manga: Manga): Boolean = mangaRepository.isCurrentFavorite(manga)
+
     suspend fun await(id: Long): Manga? {
         return try {
             mangaRepository.getMangaById(id)

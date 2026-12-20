@@ -268,10 +268,10 @@ class LibraryViewModel(
         val filterFnTracking: (LibraryItem) -> Boolean = tracking@{ item ->
             if (isNotLoggedInAnyTrack || trackFiltersIsIgnored) return@tracking true
 
-            val mangaTracks = trackMap[item.id].orEmpty().map { it.trackerId }
+            val mangaTracks = trackMap[item.id].orEmpty()
 
-            val isExcluded = excludedTracks.isNotEmpty() && mangaTracks.fastAny { it in excludedTracks }
-            val isIncluded = includedTracks.isEmpty() || mangaTracks.fastAny { it in includedTracks }
+            val isExcluded = excludedTracks.isNotEmpty() && mangaTracks.fastAny { it.trackerId in excludedTracks }
+            val isIncluded = includedTracks.isEmpty() || mangaTracks.fastAny { it.trackerId in includedTracks }
 
             !isExcluded && isIncluded
         }
@@ -298,7 +298,7 @@ class LibraryViewModel(
             }
         }
         return categories.filter { showSystemCategory || !it.isSystemCategory }
-            .associateWith { groupCache[it.id]?.toList().orEmpty() }
+            .associateWith { groupCache[it.id].orEmpty() }
     }
 
     private fun Map<Category, List</* LibraryItem */ Long>>.applySort(

@@ -77,14 +77,15 @@ internal class HttpPageLoader(
             page.status = Page.State.Queue
         }
 
-        // Start the page being read before anything else. Planning the chunks walks the whole chapter and takes
-        // chunkProcessLock, and the chain only reaches this page once it has, so don't make it wait on either.
+        // Start the current page before scheduling prefetch work.
         launchLoadOnce(page)
 
         val pages = page.chapter.pages.orEmpty()
         if (page.index !in pages.indices) return@withContext
         pages.loadByRollingChunked(page.index, 3, 5) { chunks ->
-            val continueLoading = chunks.take(2).flatten().map { it.index }.toSet()
+            val continueLoading = buildSet {
+                chunks.take(2).forEach { group -> group.forEach { add(it.index) } }
+            }
             downloadJobs.keys.filter { it !in continueLoading }
                 .forEach { downloadJobs.remove(it)?.cancel() }
         }
@@ -161,26 +162,21 @@ internal class HttpPageLoader(
         index: Int,
         chunkStartSize: Int,
         chunkEndSize: Int,
-        onNewChunks: (List<List<ReaderPage>>) -> Unit = {},
+        onNewChunks: (Sequence<List<ReaderPage>>) -> Unit = {},
     ) {
         val items = this
-        // When loading ahead isn't allowed, only the pages around the one being read load
-        val window = if (canLoadAhead()) items.indices else (index - 1)..(index + LIMITED_PAGES_AHEAD)
-        val chunks = buildList {
-            items.getOrNull(index)?.let(::add)
-            items.getOrNull(index - 1)?.let(::add)
-            items.getOrNull(index + 1)?.let(::add)
-            // `items.lastIndex`, not the list being built, whose lastIndex is at most 2 here
-            if (index < items.lastIndex - 1) {
-                items.subList(index + 2, items.size).let(::addAll)
+        val ahead = canLoadAhead()
+        val end = if (ahead) lastIndex else minOf(lastIndex, index + LIMITED_PAGES_AHEAD)
+        // Plan only the visible window and the next chunk. Cancelled turns never copy the chapter tail.
+        val chunks = sequence {
+            items.getOrNull(index)?.let { yield(it) }
+            items.getOrNull(index - 1)?.let { yield(it) }
+            for (i in index + 1..end) yield(items[i])
+            if (ahead) {
+                for (i in index - 2 downTo 0) yield(items[i])
             }
-            if (index > 1) {
-                items.subList(0, index - 1).reversed().let(::addAll)
-            }
-        }
-            .filter { it.index in window }
-            .rollingChunked(chunkStartSize, chunkEndSize)
-            .also(onNewChunks)
+        }.rollingChunked(chunkStartSize, chunkEndSize)
+        onNewChunks(chunks)
 
         // Every visible page holder calls loadPage, so this runs concurrently
         synchronized(chunkProcessLock) {
@@ -200,20 +196,16 @@ internal class HttpPageLoader(
      * The chunking process starts with the given `startSize` and increases by 1 until it reaches
      * the `endSize`, at which point it continues with the `endSize` size for the remaining items.
      */
-    private fun <T> List<T>.rollingChunked(startSize: Int, endSize: Int): List<List<T>> {
-        // A start size of 0 never advances the index
-        require(startSize >= 1) { "startSize must be at least 1, was $startSize" }
-        val thisSize = this.size
-        val result = ArrayList<List<T>>()
-        var chunkSize = startSize
-        var index = 0
-        while (index < thisSize) {
-            val localChunkSize = chunkSize.coerceAtMost(thisSize - index)
-            result.add(List(localChunkSize) { this[it + index] })
-            index += chunkSize
-            if (chunkSize < endSize) chunkSize += 1
+    private fun <T> Sequence<T>.rollingChunked(startSize: Int, endSize: Int): Sequence<List<T>> = sequence {
+        require(startSize in 1..endSize)
+        val iterator = this@rollingChunked.iterator()
+        var size = startSize
+        while (iterator.hasNext()) {
+            val chunk = ArrayList<T>(size)
+            while (chunk.size < size && iterator.hasNext()) chunk.add(iterator.next())
+            yield(chunk)
+            if (size < endSize) size++
         }
-        return result
     }
 
     /**

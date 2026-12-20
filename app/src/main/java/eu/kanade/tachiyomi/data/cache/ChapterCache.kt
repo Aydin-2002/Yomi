@@ -123,11 +123,12 @@ class ChapterCache(
         return try {
             val key = DiskUtil.hashKeyForDisk(imageUrl)
             val inJournal = diskCache.get(key).use { it != null }
-            val fileExists = getImageFile(imageUrl).exists()
-            if (inJournal && !fileExists) {
+            if (!inJournal) return false
+            val fileExists = File(diskCache.directory, "$key.0").exists()
+            if (!fileExists) {
                 logcat(LogPriority.WARN) { "Image is in journal but file is missing: $imageUrl" }
             }
-            inJournal && fileExists
+            fileExists
         } catch (_: IOException) {
             false
         }

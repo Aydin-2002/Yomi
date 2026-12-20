@@ -10,8 +10,6 @@ import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.source.Source
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -19,7 +17,6 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import mihon.domain.manga.model.toDomainManga
 import tachiyomi.core.common.preference.toggle
 import tachiyomi.domain.manga.interactor.GetManga
@@ -47,7 +44,6 @@ abstract class SearchViewModel(
         state.update(function)
     }
 
-    private val coroutineDispatcher = Dispatchers.IO.limitedParallelism(5)
     private var searchJob: Job? = null
 
     private val enabledLanguages = sourcePreferences.enabledLanguages.get()
@@ -105,10 +101,9 @@ abstract class SearchViewModel(
             return enabledSources
         }
 
-        return extensionManager.getLoadedExtensions()
-            .filter { it.pkgName == filter }
-            .flatMap { it.sources }
-            .filter { it in enabledSources }
+        val selected = extensionManager.getLoadedExtension(filter) ?: return emptyList()
+        val enabled = enabledSources.mapTo(hashSetOf()) { it.id }
+        return selected.sources.filter { it.id in enabled }
     }
 
     fun updateSearchQuery(query: String?) {
@@ -155,33 +150,33 @@ abstract class SearchViewModel(
                 )
             }
 
-            sources.map { source ->
-                async {
-                    if (state.value.items[source] !is SearchItemResult.Loading) {
-                        return@async
-                    }
+            // A dispatcher limit alone releases its slot as soon as an HTTP call suspends.
+            val next = java.util.concurrent.atomic.AtomicInteger()
+            repeat(minOf(5, sources.size)) {
+                launch {
+                    while (isActive) {
+                        val source = sources.getOrNull(next.getAndIncrement()) ?: break
+                        if (state.value.items[source] !is SearchItemResult.Loading) continue
+                        try {
+                            val page = source.getSearchManga(1, query, source.getFilterList())
+                            if (!isActive) break
 
-                    try {
-                        val page = withContext(coroutineDispatcher) {
-                            source.getSearchManga(1, query, source.getFilterList())
-                        }
+                            val titles = page.mangas
+                                .distinctBy { it.url }
+                                .map { it.toDomainManga(source.id) }
+                                .let { networkToLocalManga(it) }
 
-                        val titles = page.mangas
-                            .map { it.toDomainManga(source.id) }
-                            .distinctBy { it.url }
-                            .let { networkToLocalManga(it) }
-
-                        if (isActive) {
-                            updateItem(source, SearchItemResult.Success(titles))
-                        }
-                    } catch (e: Exception) {
-                        if (isActive) {
-                            updateItem(source, SearchItemResult.Error(e))
+                            if (isActive) {
+                                updateItem(source, SearchItemResult.Success(titles))
+                            }
+                        } catch (e: Exception) {
+                            if (isActive) {
+                                updateItem(source, SearchItemResult.Error(e))
+                            }
                         }
                     }
                 }
             }
-                .awaitAll()
         }
     }
 
