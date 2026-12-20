@@ -42,6 +42,7 @@ object SettingsSecurityScreen : SearchableSettings {
         securityPreferences: SecurityPreferences,
     ): Preference.PreferenceGroup {
         val context = LocalContext.current
+        val navigation = cafe.adriel.voyager.navigator.LocalNavigator.current
         val authSupported = remember { context.isAuthenticationSupported() }
         val useAuthPref = securityPreferences.useAuthenticator
         val useAuth by useAuthPref.collectAsState()
@@ -57,7 +58,10 @@ object SettingsSecurityScreen : SearchableSettings {
                 Preference.PreferenceItem.TextPreference(
                     title = "Private library access",
                     subtitle = "Configure tab sequence and recovery password",
-                    onClick = { app.yomi.Access.configure(context as androidx.appcompat.app.AppCompatActivity, true) },
+                    onClick = {
+                        app.yomi.Access.recording.value = ""
+                        navigation?.popUntilRoot()
+                    },
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = useAuthPref,

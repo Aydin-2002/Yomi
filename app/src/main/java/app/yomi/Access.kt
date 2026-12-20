@@ -24,6 +24,7 @@ internal object Access {
     private const val PIN = "entry"
     private const val RECOVERY = "recovery"
     private const val PATTERN = "tabs"
+    val recording = androidx.compose.runtime.mutableStateOf<String?>(null)
     private var taps = ""
     private var lastTap = 0L
     private var authenticated = false
@@ -33,6 +34,7 @@ internal object Access {
 
     fun background() {
         authenticated = false
+        recording.value = null
         taps = ""
     }
 
@@ -43,7 +45,7 @@ internal object Access {
         val token = store.getString(PATTERN, null) ?: return false
         if (enabled(context) && !authenticated) return false
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastTap > 3500) taps = ""
+        if (now - lastTap > 10000) taps = ""
         lastTap = now
         val length = store.getInt("length", 0)
         if (length !in 4..16) return false
@@ -78,8 +80,11 @@ internal object Access {
         }
     }
 
-    fun configure(activity: AppCompatActivity, privateMode: Boolean) {
-        prompt(activity, privateMode, false) {
+    fun configure(activity: AppCompatActivity, privateMode: Boolean, pattern: String = "") {
+        prompt(activity, privateMode, false, pattern) {
+            if (privateMode) {
+                android.widget.Toast.makeText(activity, "Tab sequence saved", android.widget.Toast.LENGTH_SHORT).show()
+            }
             if (!privateMode) {
                 authenticated = enabled(activity)
                 if (authenticated) activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -92,6 +97,7 @@ internal object Access {
         activity: AppCompatActivity,
         privateMode: Boolean,
         unlocking: Boolean,
+        pattern: String = "",
         success: () -> Unit,
     ): Dialog {
         val key = if (privateMode) RECOVERY else PIN
@@ -136,14 +142,7 @@ internal object Access {
             )
         }
         val repeat = if (unlocking) null else field("Confirm new password")
-        val sequence = if (privateMode) {
-            label(
-                "Tabs from left to right: Library 1, Updates 2, History 3, Browse 4, More 5. Keep your recovery password safe.",
-            )
-            field("4–16 taps, e.g. 1123")
-        } else {
-            null
-        }
+        if (privateMode) label("Keep your recovery password safe. It is required to change your tab sequence.")
         if (!unlocking && existing && !privateMode) label("Leave both new fields empty to remove the app lock.")
         val status = label("")
         fun button(title: String, action: Button.() -> Unit) {
@@ -154,7 +153,6 @@ internal object Access {
         button(if (unlocking) "Unlock" else "Save") {
             val old = current?.text?.toString().orEmpty()
             val password = next?.text?.toString().orEmpty()
-            val pattern = sequence?.text?.toString().orEmpty()
             val removing = !privateMode && existing && password.isEmpty()
             if (!unlocking && (
                     password != repeat?.text.toString() ||

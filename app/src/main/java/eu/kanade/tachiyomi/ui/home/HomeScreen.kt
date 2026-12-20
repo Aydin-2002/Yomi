@@ -78,6 +78,10 @@ object HomeScreen : Screen() {
             tab = LibraryTab,
             key = TabNavigatorKey,
         ) { tabNavigator ->
+            val recording by app.yomi.Access.recording
+            val pendingReselect = androidx.compose.runtime.remember {
+                androidx.compose.runtime.mutableStateOf<kotlinx.coroutines.Job?>(null)
+            }
             val privateOpen = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
             if (privateOpen.value) app.yomi.PrivateScreen { privateOpen.value = false }
             // Provide usable navigator to content screen
@@ -100,6 +104,13 @@ object HomeScreen : Screen() {
                     }
                 }
 
+                LaunchedEffect(recording != null) {
+                    if (recording != null) {
+                        pendingReselect.value?.cancel()
+                        tabNavigator.current = LibraryTab
+                        navigationSuiteState.show()
+                    }
+                }
                 NavigationSuiteScaffold(
                     navigationSuiteType = navigationSuiteType,
                     state = navigationSuiteState,
@@ -110,26 +121,29 @@ object HomeScreen : Screen() {
                     navigationItemVerticalArrangement = Arrangement.Center,
                     navigationItems = {
                         TABS.fastForEach { tab ->
-                            NavigationSuiteItem(tab, navigationSuiteType) {
+                            NavigationSuiteItem(tab, navigationSuiteType, pendingReselect) {
                                 tabNavigator.current = LibraryTab
                                 privateOpen.value = true
                             }
                         }
                     },
                 ) {
-                    AnimatedContent(
-                        targetState = tabNavigator.current,
-                        transitionSpec = {
-                            materialFadeThroughIn(
-                                initialScale = 1f,
-                                durationMillis = TabFadeDuration,
-                            ) togetherWith materialFadeThroughOut(durationMillis = TabFadeDuration)
-                        },
-                        label = "tabContent",
-                    ) {
-                        tabNavigator.saveableState(key = "currentTab", it) {
-                            it.Content()
+                    androidx.compose.foundation.layout.Box {
+                        AnimatedContent(
+                            targetState = tabNavigator.current,
+                            transitionSpec = {
+                                materialFadeThroughIn(
+                                    initialScale = 1f,
+                                    durationMillis = TabFadeDuration,
+                                ) togetherWith materialFadeThroughOut(durationMillis = TabFadeDuration)
+                            },
+                            label = "tabContent",
+                        ) {
+                            tabNavigator.saveableState(key = "currentTab", it) {
+                                it.Content()
+                            }
                         }
+                        recording?.let { app.yomi.PatternSetup(it) }
                     }
                 }
             }
@@ -176,6 +190,7 @@ object HomeScreen : Screen() {
     private fun NavigationSuiteItem(
         tab: eu.kanade.presentation.util.Tab,
         navigationSuiteType: NavigationSuiteType,
+        reselect: androidx.compose.runtime.MutableState<kotlinx.coroutines.Job?>,
         openPrivate: () -> Unit,
     ) {
         val context = LocalContext.current
@@ -183,15 +198,16 @@ object HomeScreen : Screen() {
         val navigator = LocalNavigator.currentOrThrow
         val scope = rememberCoroutineScope()
         val selected = tabNavigator.current::class == tab::class
-        val reselect = androidx.compose.runtime.remember {
-            androidx.compose.runtime.mutableStateOf<kotlinx.coroutines.Job?>(null)
-        }
         NavigationSuiteItem(
             navigationSuiteType = navigationSuiteType,
             selected = selected,
             onClick = {
                 reselect.value?.cancel()
-                if (app.yomi.Access.tap(context, TABS.indexOf(tab) + 1)) {
+                val index = TABS.indexOf(tab) + 1
+                val pattern = app.yomi.Access.recording.value
+                if (pattern != null) {
+                    app.yomi.Access.recording.value = (pattern + index).take(16)
+                } else if (app.yomi.Access.tap(context, index)) {
                     openPrivate()
                 } else if (!selected) {
                     tabNavigator.current = tab
@@ -200,7 +216,7 @@ object HomeScreen : Screen() {
                         if (context.getSharedPreferences("yomi.access", android.content.Context.MODE_PRIVATE)
                                 .contains("tabs")
                         ) {
-                            kotlinx.coroutines.delay(750L)
+                            kotlinx.coroutines.delay(2000L)
                         }
                         if (tabNavigator.current == tab) tab.onReselect(navigator)
                     }
