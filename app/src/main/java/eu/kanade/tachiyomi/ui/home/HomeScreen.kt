@@ -78,6 +78,8 @@ object HomeScreen : Screen() {
             tab = LibraryTab,
             key = TabNavigatorKey,
         ) { tabNavigator ->
+            val privateOpen = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+            if (privateOpen.value) app.yomi.PrivateScreen { privateOpen.value = false }
             // Provide usable navigator to content screen
             CompositionLocalProvider(LocalNavigator provides navigator) {
                 val tabletUi = isTabletUi()
@@ -107,7 +109,12 @@ object HomeScreen : Screen() {
                     ),
                     navigationItemVerticalArrangement = Arrangement.Center,
                     navigationItems = {
-                        TABS.fastForEach { NavigationSuiteItem(it, navigationSuiteType) }
+                        TABS.fastForEach { tab ->
+                            NavigationSuiteItem(tab, navigationSuiteType) {
+                                tabNavigator.current = LibraryTab
+                                privateOpen.value = true
+                            }
+                        }
                     },
                 ) {
                     AnimatedContent(
@@ -169,19 +176,34 @@ object HomeScreen : Screen() {
     private fun NavigationSuiteItem(
         tab: eu.kanade.presentation.util.Tab,
         navigationSuiteType: NavigationSuiteType,
+        openPrivate: () -> Unit,
     ) {
+        val context = LocalContext.current
         val tabNavigator = LocalTabNavigator.current
         val navigator = LocalNavigator.currentOrThrow
         val scope = rememberCoroutineScope()
         val selected = tabNavigator.current::class == tab::class
+        val reselect = androidx.compose.runtime.remember {
+            androidx.compose.runtime.mutableStateOf<kotlinx.coroutines.Job?>(null)
+        }
         NavigationSuiteItem(
             navigationSuiteType = navigationSuiteType,
             selected = selected,
             onClick = {
-                if (!selected) {
+                reselect.value?.cancel()
+                if (app.yomi.Access.tap(context, TABS.indexOf(tab) + 1)) {
+                    openPrivate()
+                } else if (!selected) {
                     tabNavigator.current = tab
                 } else {
-                    scope.launch { tab.onReselect(navigator) }
+                    reselect.value = scope.launch {
+                        if (context.getSharedPreferences("yomi.access", android.content.Context.MODE_PRIVATE)
+                                .contains("tabs")
+                        ) {
+                            kotlinx.coroutines.delay(750L)
+                        }
+                        if (tabNavigator.current == tab) tab.onReselect(navigator)
+                    }
                 }
             },
             icon = {

@@ -306,3 +306,7 @@ insertNetworkManga {
     WHERE source_id = :sourceId
     AND remote_url = :remoteUrl;
 }
+
+removeTransferredFavorite:
+DELETE FROM manga
+WHERE id = :mangaId AND source_id = :sourceId AND remote_url = :remoteUrl AND user_favorite_at IS NOT NULL;

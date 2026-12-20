@@ -49,6 +49,16 @@ object SettingsSecurityScreen : SearchableSettings {
         return Preference.PreferenceGroup(
             title = stringResource(MR.strings.pref_security),
             preferenceItems = listOf(
+                Preference.PreferenceItem.TextPreference(
+                    title = "Yomi PIN or password",
+                    subtitle = "Set, change or remove the app lock. Keep your password safe.",
+                    onClick = { app.yomi.Access.configure(context as androidx.appcompat.app.AppCompatActivity, false) },
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = "Private library access",
+                    subtitle = "Configure tab sequence and recovery password",
+                    onClick = { app.yomi.Access.configure(context as androidx.appcompat.app.AppCompatActivity, true) },
+                ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = useAuthPref,
                     title = stringResource(MR.strings.lock_with_biometrics),

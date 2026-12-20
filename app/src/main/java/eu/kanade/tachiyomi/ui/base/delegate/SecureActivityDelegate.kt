@@ -34,6 +34,7 @@ interface SecureActivityDelegate {
         var requireUnlock = true
 
         fun onApplicationStopped(context: Context) {
+            app.yomi.Access.background()
             val preferences = context.appGraph.securityPreferences
             if (!preferences.useAuthenticator.get()) return
 
@@ -92,15 +93,24 @@ class SecureActivityDelegateImpl : SecureActivityDelegate, DefaultLifecycleObser
         setSecureScreen()
     }
 
+    private var gate: android.app.Dialog? = null
+
     override fun onResume(owner: LifecycleOwner) {
-        setAppLock()
+        if (gate?.isShowing == true) return
+        gate = app.yomi.Access.gate(activity, ::setAppLock)
+        if (gate == null) setAppLock()
+    }
+
+    override fun onStop(owner: LifecycleOwner) {
+        gate?.dismiss()
+        gate = null
     }
 
     private fun setSecureScreen() {
         val secureScreenFlow = securityPreferences.secureScreen.changes()
         val incognitoModeFlow = preferences.incognitoMode.changes()
         combine(secureScreenFlow, incognitoModeFlow) { secureScreen, incognitoMode ->
-            secureScreen == SecurityPreferences.SecureScreenMode.ALWAYS ||
+            app.yomi.Access.enabled(activity) || secureScreen == SecurityPreferences.SecureScreenMode.ALWAYS ||
                 (secureScreen == SecurityPreferences.SecureScreenMode.INCOGNITO && incognitoMode)
         }
             .onEach(activity.window::setSecureScreen)

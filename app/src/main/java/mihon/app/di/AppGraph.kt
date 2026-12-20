@@ -97,6 +97,7 @@ interface AppGraph : ViewModelGraph {
     val crashLogUtil: CrashLogUtil
 
     val downloadManager: DownloadManager
+    val privateLibrary: app.yomi.PrivateLibrary
 
     val updateChecker: AppUpdateChecker
 
