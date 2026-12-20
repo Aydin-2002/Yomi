@@ -19,7 +19,6 @@ import eu.kanade.tachiyomi.util.storage.DiskUtil
 import eu.kanade.tachiyomi.util.storage.DiskUtil.NOMEDIA_FILE
 import eu.kanade.tachiyomi.util.storage.saveTo
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -99,6 +98,7 @@ class Downloader(
     // Held by every start, stop and queue edit, which come from the main thread, the download worker and the
     // deletion jobs, so a check of isRunning can't interleave with another caller's start or stop
     private val lock = Mutex()
+    private val writeLocks = Array(64) { Mutex() }
 
     // Kept when canceled, so the next job can wait for it to finish
     @Volatile
@@ -227,10 +227,9 @@ class Downloader(
                     val activeDownloads = queue.asSequence()
                         // Ignore completed downloads, leave them in the queue
                         .filter { it.status.value <= Download.State.DOWNLOADING.value }
-                        .groupBy { it.source }
+                        .distinctBy { it.source }
+                        .take(parallelCount.coerceIn(1, 10))
                         .toList()
-                        .take(parallelCount)
-                        .map { (_, downloads) -> downloads.first() }
                     emit(activeDownloads)
 
                     if (activeDownloads.isEmpty()) break
@@ -274,17 +273,17 @@ class Downloader(
     }
 
     /**
-     * Downloads the queued chapters of [source] in queue order. They share the source's page slots, and the next
-     * chapter starts once every page of the current one has a slot, so slots don't sit idle while a chapter's last
-     * pages finish and it's archived.
+     * Per-source chapter slots are held through archiving. All chapters share the same page budget.
      */
     private fun CoroutineScope.launchSourceJob(
         source: HttpSource,
         downloadJobs: MutableMap<Download, Job>,
         owner: Job,
     ) = launch(Dispatchers.IO) {
-        val slots = Semaphore(downloadPreferences.parallelPageLimit.get())
+        val slots = Semaphore(downloadPreferences.parallelPageLimit.get().coerceIn(1, 15))
+        val chapters = Semaphore(downloadPreferences.chapterLimit(source.id).get().coerceIn(1, 5))
         while (true) {
+            chapters.acquire()
             // A canceled job can mark a chapter as downloading after it's been reset, so that counts as waiting too
             val download = queueState
                 .map { queue ->
@@ -296,29 +295,34 @@ class Downloader(
                 }
                 .filterNotNull()
                 .first()
-            val pagesStarted = CompletableDeferred<Unit>()
-            val job = launchDownloadJob(download, slots, pagesStarted, owner)
+            val chapter = download.chapter
+            val name = provider.getChapterDirName(chapter.name, chapter.scanlator, chapter.url)
+            val path = provider.getMangaDirName(download.manga.title) + "/" + name
+            val pathLock = writeLocks[Math.floorMod(path.lowercase().hashCode(), writeLocks.size)]
+            val job = launchDownloadJob(download, slots, pathLock, owner)
             downloadJobs[download] = job
             job.invokeOnCompletion {
                 downloadJobs.remove(download, job)
-                // A job canceled before it starts never reaches its finally block
-                pagesStarted.complete(Unit)
+                chapters.release()
             }
-            pagesStarted.await()
+            job.start()
         }
     }
 
     private fun CoroutineScope.launchDownloadJob(
         download: Download,
         slots: Semaphore,
-        pagesStarted: CompletableDeferred<Unit>,
+        pathLock: Mutex,
         owner: Job,
-    ) = launch(Dispatchers.IO) {
+    ) = launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
         try {
             // Removed from the queue between being picked and starting
             if (download !in queueState.value) return@launch
 
-            downloadChapter(download, slots, pagesStarted)
+            pathLock.withLock {
+                if (download !in queueState.value) return@launch
+                downloadChapter(download, slots)
+            }
 
             // Remove successful download from queue
             if (download.status == Download.State.DOWNLOADED) {
@@ -330,9 +334,6 @@ class Downloader(
             logcat(LogPriority.ERROR, e)
             notifier.onError(e.message)
             stopIfCurrent(owner)
-        } finally {
-            // Also when the chapter fails before its pages, so the source moves on to the next one
-            pagesStarted.complete(Unit)
         }
     }
 
@@ -407,9 +408,8 @@ class Downloader(
      *
      * @param download the chapter to be downloaded.
      * @param slots the page download slots of the chapter's source.
-     * @param pagesStarted completed once every page has a slot.
      */
-    private suspend fun downloadChapter(download: Download, slots: Semaphore, pagesStarted: CompletableDeferred<Unit>) {
+    private suspend fun downloadChapter(download: Download, slots: Semaphore) {
         val mangaDir = provider.getMangaDir(download.manga.title, download.source).getOrElse { e ->
             download.status = Download.State.ERROR
             notifier.onError(e.message, download.chapter.name, download.manga.title, download.manga.id)
@@ -474,6 +474,7 @@ class Downloader(
                             try {
                                 page.imageUrl = download.source.getImageUrl(page)
                             } catch (e: Throwable) {
+                                if (e is CancellationException || (e is HttpException && e.code == 429)) throw e
                                 page.status = Page.State.Error(e)
                             }
                         }
@@ -482,7 +483,6 @@ class Downloader(
                         notifier.onProgressChange(download)
                     }.invokeOnCompletion { slots.release() }
                 }
-                pagesStarted.complete(Unit)
             }
 
             // Do after download completes
@@ -512,6 +512,11 @@ class Downloader(
             download.status = Download.State.DOWNLOADED
         } catch (error: Throwable) {
             if (error is CancellationException) throw error
+            if (error is HttpException && error.code == 429) {
+                download.status = Download.State.ERROR
+                downloadPreferences.chapterLimit(download.source.id).set(1)
+                throw error
+            }
             // If the page list threw, it will resume here
             logcat(LogPriority.ERROR, error)
             download.status = Download.State.ERROR
@@ -555,7 +560,7 @@ class Downloader(
             page.progress = 100
             page.status = Page.State.Ready
         } catch (e: Throwable) {
-            if (e is CancellationException) throw e
+            if (e is CancellationException || (e is HttpException && e.code == 429)) throw e
             // Mark this page as error and allow to download the remaining
             page.progress = 0
             page.status = Page.State.Error(e)
@@ -598,7 +603,8 @@ class Downloader(
             emit(file)
         }
             // Retry 3 times, waiting 2, 4 and 8 seconds between attempts.
-            .retryWhen { _, attempt ->
+            .retryWhen { cause, attempt ->
+                if (cause is HttpException && cause.code == 429) return@retryWhen false
                 if (attempt < 3) {
                     delay((2L shl attempt.toInt()).seconds)
                     true

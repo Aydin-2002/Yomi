@@ -34,7 +34,14 @@ object SettingsDownloadScreen : SearchableSettings {
         val allCategories by getCategories.subscribe().collectAsState(initial = emptyList())
 
         val downloadPreferences = remember { context.appGraph.downloadPreferences }
+        var limits by remember { mutableStateOf(false) }
+        if (limits) app.yomi.ChapterLimits { limits = false }
         return listOf(
+            Preference.PreferenceItem.TextPreference(
+                title = "Concurrent chapters per source",
+                subtitle = "Defaults to one. Higher limits can cause rate limiting. Applies on queue restart.",
+                onClick = { limits = true },
+            ),
             Preference.PreferenceItem.SwitchPreference(
                 preference = downloadPreferences.downloadOnlyOverWifi,
                 title = stringResource(MR.strings.connected_to_wifi),
