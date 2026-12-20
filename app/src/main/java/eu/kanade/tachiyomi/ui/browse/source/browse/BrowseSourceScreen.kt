@@ -22,6 +22,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -83,8 +84,20 @@ data class BrowseSourceScreen(
         val state by viewModel.state.collectAsState()
 
         val navigator = LocalNavigator.currentOrThrow
+        var selecting by remember { androidx.compose.runtime.mutableStateOf(false) }
+        var adding by remember { androidx.compose.runtime.mutableStateOf(false) }
+        val selected = remember {
+            androidx.compose.runtime.mutableStateMapOf<Long, tachiyomi.domain.manga.model.Manga>()
+        }
+        fun finishSelection() {
+            selected.clear()
+            selecting = false
+        }
+        androidx.activity.compose.BackHandler(selecting) { if (!adding) finishSelection() }
         val navigateUp: () -> Unit = {
             when {
+                adding -> Unit
+                selecting -> finishSelection()
                 !state.isUserQuery && state.toolbarQuery != null -> viewModel.setToolbarQuery(null)
                 else -> navigator.pop()
             }
@@ -108,6 +121,16 @@ data class BrowseSourceScreen(
         val haptic = LocalHapticFeedback.current
         val uriHandler = LocalUriHandler.current
         val snackbarHostState = remember { SnackbarHostState() }
+
+        fun toggle(item: tachiyomi.domain.manga.model.Manga) {
+            if (adding || item.favorite) return
+            if (selected.remove(item.id) != null) return
+            if (selected.size < app.yomi.BATCH_LIMIT) {
+                selected[item.id] = item
+            } else {
+                scope.launch { snackbarHostState.showSnackbar("Select up to ${app.yomi.BATCH_LIMIT} titles") }
+            }
+        }
 
         val onHelpClick = { uriHandler.openUri(LocalSource.HELP_URL) }
         val onWebViewClick = f@{
@@ -151,6 +174,41 @@ data class BrowseSourceScreen(
                             .padding(horizontal = MaterialTheme.padding.small),
                         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
                     ) {
+                        FilterChip(
+                            selected = selecting,
+                            enabled = !adding,
+                            onClick = { if (selecting) finishSelection() else selecting = true },
+                            label = { Text(if (selecting) "Cancel" else "Select") },
+                        )
+                        if (selecting) {
+                            FilterChip(
+                                selected = false,
+                                enabled = !adding && selected.isNotEmpty(),
+                                onClick = {
+                                    adding = true
+                                    val batch = selected.values.toList()
+                                    scope.launch {
+                                        val result = try {
+                                            viewModel.addSelection(batch)
+                                        } catch (e: kotlinx.coroutines.CancellationException) {
+                                            throw e
+                                        } catch (_: Exception) {
+                                            null
+                                        } finally {
+                                            adding = false
+                                        }
+                                        if (result != null) finishSelection()
+                                        val message = if (result == null) {
+                                            "Could not finish adding titles"
+                                        } else {
+                                            "Added $result • Skipped ${batch.size - result}"
+                                        }
+                                        snackbarHostState.showSnackbar(message)
+                                    }
+                                },
+                                label = { Text(if (adding) "Adding…" else "Add (${selected.size})") },
+                            )
+                        }
                         FilterChip(
                             selected = state.listing == Listing.Popular,
                             onClick = {
@@ -213,31 +271,44 @@ data class BrowseSourceScreen(
             },
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         ) { paddingValues ->
-            BrowseSourceContent(
-                source = source,
-                mangaList = viewModel.mangaPagerFlowFlow.collectAsLazyPagingItems(),
-                columns = viewModel.getColumnsPreference(LocalConfiguration.current.orientation),
-                displayMode = viewModel.displayMode,
-                snackbarHostState = snackbarHostState,
-                contentPadding = paddingValues,
-                onWebViewClick = onWebViewClick,
-                onHelpClick = { uriHandler.openUri(Constants.URL_HELP) },
-                onLocalSourceHelpClick = onHelpClick,
-                onMangaClick = { navigator.push((MangaScreen(it.id, true))) },
-                onMangaLongClick = { manga ->
-                    scope.launch(Dispatchers.IO) {
-                        val duplicates = viewModel.getDuplicateLibraryManga(manga)
-                        when {
-                            manga.favorite -> viewModel.setDialog(BrowseSourceViewModel.Dialog.RemoveManga(manga))
-                            duplicates.isNotEmpty() -> viewModel.setDialog(
-                                BrowseSourceViewModel.Dialog.AddDuplicateManga(manga, duplicates),
-                            )
-                            else -> viewModel.addFavorite(manga)
+            androidx.compose.runtime.CompositionLocalProvider(app.yomi.LocalSelection provides selected) {
+                BrowseSourceContent(
+                    source = source,
+                    mangaList = viewModel.mangaPagerFlowFlow.collectAsLazyPagingItems(),
+                    columns = viewModel.getColumnsPreference(LocalConfiguration.current.orientation),
+                    displayMode = viewModel.displayMode,
+                    snackbarHostState = snackbarHostState,
+                    contentPadding = paddingValues,
+                    onWebViewClick = onWebViewClick,
+                    onHelpClick = { uriHandler.openUri(Constants.URL_HELP) },
+                    onLocalSourceHelpClick = onHelpClick,
+                    onMangaClick = { if (selecting) toggle(it) else navigator.push(MangaScreen(it.id, true)) },
+                    onMangaLongClick = { manga ->
+                        if (selecting) {
+                            toggle(manga)
+                        } else {
+                            scope.launch(Dispatchers.IO) {
+                                val duplicates = viewModel.getDuplicateLibraryManga(manga)
+                                when {
+                                    manga.favorite -> viewModel.setDialog(
+                                        BrowseSourceViewModel.Dialog.RemoveManga(manga),
+                                    )
+                                    duplicates.isNotEmpty() -> viewModel.setDialog(
+                                        BrowseSourceViewModel.Dialog.AddDuplicateManga(
+                                            manga,
+                                            duplicates,
+                                        ),
+                                    )
+                                    else -> viewModel.addFavorite(manga)
+                                }
+                                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                            }
                         }
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    }
-                },
-            )
+                    },
+                )
+            }
         }
 
         val onDismissRequest = { viewModel.setDialog(null) }

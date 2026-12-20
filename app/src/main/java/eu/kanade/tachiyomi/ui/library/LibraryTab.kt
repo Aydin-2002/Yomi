@@ -87,6 +87,7 @@ data object LibraryTab : Tab {
         val scope = rememberCoroutineScope()
         val haptic = LocalHapticFeedback.current
 
+        app.yomi.ManualUpdates.Observe()
         val viewModel = metroViewModel<LibraryViewModel>()
         val settingsViewModel = metroViewModel<LibrarySettingsViewModel>()
         val state by viewModel.state.collectAsStateWithLifecycle()
@@ -94,7 +95,7 @@ data object LibraryTab : Tab {
         val snackbarHostState = remember { SnackbarHostState() }
 
         val onClickRefresh: suspend (Category?) -> Boolean = { category ->
-            val started = LibraryUpdateWorker.startNow(context.workManager, category)
+            val started = LibraryUpdateWorker.startNow(context.workManager, category, showFailures = true)
             scope.launch {
                 val msgRes = when {
                     !started -> MR.strings.update_already_running

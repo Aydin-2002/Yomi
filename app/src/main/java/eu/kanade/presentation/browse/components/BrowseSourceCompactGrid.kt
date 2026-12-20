@@ -62,7 +62,7 @@ private fun BrowseSourceCompactGridItem(
     onLongClick: () -> Unit = onClick,
 ) {
     MangaCompactGridItem(
-        title = manga.title,
+        title = if (manga.id in app.yomi.LocalSelection.current) "✓ ${manga.title}" else manga.title,
         coverData = MangaCover(
             mangaId = manga.id,
             sourceId = manga.source,
