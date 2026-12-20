@@ -192,13 +192,13 @@ class BatchService : Service() {
     private suspend fun scan(mode: Mode, id: String?, remove: Boolean) = coroutineScope {
         store.started()
         val queue = manager.getLoadedExtensions().filter { ext ->
-            ext.pkgName !in store.locked.value && active(ext).isNotEmpty() && when (mode) {
+            ext.pkgName !in store.locked.value && when (mode) {
                 Mode.ONE -> ext.pkgName == id
-                Mode.NEW -> store.read(ext).status in setOf(Status.WAITING, Status.SKIP)
+                Mode.NEW -> store.read(ext).status.let { it == Status.WAITING || it == Status.SKIP }
                 Mode.FAILED -> store.read(ext).status == Status.FAIL
                 Mode.CF -> store.read(ext).status == Status.CLOUDFLARE
                 else -> true
-            }
+            } && active(ext).isNotEmpty()
         }.sortedBy { it.name.lowercase() }
         val config = store.settings
         val names = queue.associate { it.pkgName to it.name }

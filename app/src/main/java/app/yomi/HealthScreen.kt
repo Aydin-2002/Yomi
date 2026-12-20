@@ -86,7 +86,7 @@ internal fun Dot(status: Status) {
     val locks by store.locked.collectAsState()
     val batch by store.batch.collectAsState()
     val rev by store.revision.collectAsState()
-    val check = remember(ext.pkgName, ext.versionCode, rev) { store.read(ext) }
+    val check = remember(ext.pkgName, ext.versionCode, ext.signatures, rev) { store.read(ext) }
     val locked = ext.pkgName in locks
     if (!locked) Dot(batch.running[ext.pkgName]?.status ?: check.status)
     LockButton(ext.pkgName, locked)
@@ -128,9 +128,11 @@ private enum class Filter(val label: String) {
     val missing by manager.notLoadedExtensionsFlow.collectAsState(initial = emptyList())
     val locks by store.locked.collectAsState()
     val rev by store.revision.collectAsState()
-    val base = remember(loaded, missing, rev, locks) {
-        val installed = (loaded + missing).associateBy { it.pkgName }
-        val rows = installed.values.map { ext ->
+    val installed = remember(loaded, missing) {
+        (loaded + missing).associateBy { it.pkgName }.values.sortedBy { it.name.lowercase() }
+    }
+    val base = remember(installed, rev, locks) {
+        installed.map { ext ->
             val saved = when {
                 ext is Extension.NotLoaded -> Check(
                     Status.SKIP,
@@ -145,14 +147,13 @@ private enum class Filter(val label: String) {
             }
             Entry(ext.pkgName, ext.name, ext, saved, ext.pkgName in locks)
         }
-        rows.sortedBy { it.name.lowercase() }
     }
+    val byId = remember(base) { base.associateBy { it.id } }
     return remember(base, b.queue, b.running, b.results, b.busy, b.finished, b.mode) {
         if (b.mode == Mode.INSTALL) return@remember base
         if (b.queue.isEmpty()) return@remember if (b.busy || b.finished) emptyList() else base
-        val installed = base.associateBy { it.id }
         b.queue.map { (id, name) ->
-            val entry = installed[id]
+            val entry = byId[id]
             val check = b.running[id] ?: when (val status = b.results[id]) {
                 null -> Check()
                 Status.REMOVED -> Check(Status.REMOVED)

@@ -86,8 +86,8 @@ class MigrationListViewModel(
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
-            val manga = mangaIds
-                .map {
+            val manga = mangaIds.distinct().chunked(16).flatMap { ids ->
+                ids.map {
                     async {
                         val manga = getManga.await(it) ?: return@async null
                         val chapterInfo = getChapterInfo(it)
@@ -100,8 +100,9 @@ class MigrationListViewModel(
                         )
                     }
                 }
-                .awaitAll()
-                .filterNotNull()
+                    .awaitAll()
+                    .filterNotNull()
+            }
             state.update { it.copy(items = manga) }
             runMigrations(manga)
         }
@@ -114,8 +115,7 @@ class MigrationListViewModel(
         )
     }
 
-    private suspend fun Manga.toSuccessSearchResult(): SearchResult.Success {
-        val chapterInfo = getChapterInfo(id)
+    private fun Manga.toSuccessSearchResult(chapterInfo: ChapterInfo): SearchResult.Success {
         val source = sourceManager.getOrStub(source).getNameForMangaInfo()
         return SearchResult.Success(
             manga = this,
@@ -131,6 +131,7 @@ class MigrationListViewModel(
 
         val sources = preferences.migrationSources.get()
             .mapNotNull { sourceManager.get(it) }
+            .distinctBy { it.id }
 
         for (manga in mangas) {
             if (!currentCoroutineContext().isActive) break
@@ -172,7 +173,7 @@ class MigrationListViewModel(
                 }
             }
 
-            val outcome = result?.first?.toSuccessSearchResult() ?: SearchResult.NotFound
+            val outcome = result?.let { it.first.toSuccessSearchResult(it.second) } ?: SearchResult.NotFound
             synchronized(manga) {
                 if (!manga.manualSelection) manga.searchResult.value = outcome
             }
@@ -198,7 +199,7 @@ class MigrationListViewModel(
         sources: List<Source>,
         deep: Boolean,
     ): Pair<Manga, ChapterInfo>? = coroutineScope {
-        val candidates = sources.distinctBy { it.id }
+        val candidates = sources
         if (candidates.isEmpty()) return@coroutineScope null
         val next = AtomicInteger()
         val replies = Channel<Pair<Manga, ChapterInfo>?>(3)
@@ -310,7 +311,7 @@ class MigrationListViewModel(
                 return@launch
             }
 
-            migratingManga.searchResult.value = result.toSuccessSearchResult()
+            migratingManga.searchResult.value = result.toSuccessSearchResult(getChapterInfo(result.id))
             updateMigrationProgress()
         }
     }

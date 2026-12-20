@@ -108,11 +108,16 @@ internal class HealthStore private constructor(context: Context) {
     private fun key(ext: Extension.Installed) = "check.${ext.pkgName}"
     private fun stamp(ext: Extension.Installed) = "${ext.versionCode}:${ext.signatures.sorted().joinToString()}"
 
-    private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Check>>()
+    private data class Cached(val version: Long, val signatures: List<String>, val result: Check)
 
-    fun read(ext: Extension.Installed): Check {
-        cache[ext.pkgName]?.takeIf { it.first == ext.versionCode }?.let { return it.second }
-        return readFromDisk(ext).also { cache[ext.pkgName] = ext.versionCode to it }
+    private val cache = mutableMapOf<String, Cached>()
+
+    @Synchronized fun read(ext: Extension.Installed): Check {
+        val cached = cache[ext.pkgName]
+        if (cached != null && cached.version == ext.versionCode && cached.signatures == ext.signatures) {
+            return cached.result
+        }
+        return readFromDisk(ext).also { cache[ext.pkgName] = Cached(ext.versionCode, ext.signatures, it) }
     }
 
     private fun readFromDisk(ext: Extension.Installed): Check {
@@ -144,12 +149,14 @@ internal class HealthStore private constructor(context: Context) {
                 .put("source", check.source?.toString()).put("trace", check.trace)
             edit.putString(key(ext), json.toString()).remove("gone.${ext.pkgName}")
         }
-        if (check.status == Status.REMOVED) {
-            cache.remove(ext.pkgName)
-        } else {
-            cache[ext.pkgName] = ext.versionCode to check
-        }
         kotlin.check(edit.commit()) { "Could not save result" }
+        synchronized(this) {
+            if (check.status == Status.REMOVED) {
+                cache.remove(ext.pkgName)
+            } else {
+                cache[ext.pkgName] = Cached(ext.versionCode, ext.signatures, check)
+            }
+        }
         revision.update { it + 1 }
     }
 

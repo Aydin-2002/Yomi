@@ -95,8 +95,10 @@ object Notifications {
     fun createChannels(context: Context) {
         val notificationManager = NotificationManagerCompat.from(context)
 
-        // Delete old notification channels
-        deprecatedChannels.forEach(notificationManager::deleteNotificationChannel)
+        // Yomi: avoid one binder call per legacy channel on every startup.
+        notificationManager.notificationChannels
+            .filter { it.id in deprecatedChannels }
+            .forEach { notificationManager.deleteNotificationChannel(it.id) }
 
         notificationManager.createNotificationChannelGroupsCompat(
             listOf(
