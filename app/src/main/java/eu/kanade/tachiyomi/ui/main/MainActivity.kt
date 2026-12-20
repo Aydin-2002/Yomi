@@ -160,6 +160,8 @@ class MainActivity : BaseActivity() {
     // To be checked by splash screen. If true then splash screen will be removed.
     var ready = false
 
+    private val firstFrame = kotlinx.coroutines.CompletableDeferred<Unit>()
+
     private var navigator: Navigator? = null
 
     init {
@@ -317,11 +319,11 @@ class MainActivity : BaseActivity() {
             }
         }
 
-        val startTime = System.currentTimeMillis()
+        val startTime = SystemClock.elapsedRealtime()
         splashScreen?.setKeepOnScreenCondition {
-            val elapsed = System.currentTimeMillis() - startTime
-            elapsed <= SPLASH_MIN_DURATION || (!ready && elapsed <= SPLASH_MAX_DURATION)
+            !ready && SystemClock.elapsedRealtime() - startTime <= SPLASH_MAX_DURATION
         }
+        if (isLaunch) observeFirstFrame()
         setSplashScreenExitAnimation(splashScreen)
 
         if (isLaunch && libraryPreferences.autoClearChapterCache.get()) {
@@ -329,6 +331,25 @@ class MainActivity : BaseActivity() {
                 chapterCache.clear()
             }
         }
+    }
+
+    // Pre-draw callbacks can run repeatedly while the splash screen is holding the first frame.
+    private fun observeFirstFrame() {
+        val root = findViewById<View>(android.R.id.content)
+        val listener = object : android.view.ViewTreeObserver.OnDrawListener {
+            private var posted = false
+
+            override fun onDraw() {
+                if (posted) return
+                posted = true
+                root.post {
+                    val observer = root.viewTreeObserver
+                    if (observer.isAlive) observer.removeOnDrawListener(this)
+                    firstFrame.complete(Unit)
+                }
+            }
+        }
+        root.viewTreeObserver.addOnDrawListener(listener)
     }
 
     override fun onProvideAssistContent(outContent: AssistContent) {
@@ -371,6 +392,7 @@ class MainActivity : BaseActivity() {
         // App updates
         LaunchedEffect(Unit) {
             if (!updaterEnabled) return@LaunchedEffect
+            firstFrame.await()
             var lastCheck: Long? = null
             // The app can stay open for days now, so a cold start alone rarely checks.
             // Elapsed realtime keeps counting while the device sleeps, unlike the monotonic clock.
@@ -406,6 +428,7 @@ class MainActivity : BaseActivity() {
 
         // Extensions updates
         LaunchedEffect(Unit) {
+            firstFrame.await()
             try {
                 extensionManager.checkForUpdates()
             } catch (e: Exception) {
@@ -679,7 +702,6 @@ class MainActivity : BaseActivity() {
 }
 
 // Splash screen
-private const val SPLASH_MIN_DURATION = 500 // ms
 private const val SPLASH_MAX_DURATION = 5000 // ms
 private const val SPLASH_EXIT_ANIM_DURATION = 400L // ms
 

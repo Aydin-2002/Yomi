@@ -116,9 +116,10 @@ class ExtensionManager(
 
         scope.launch(Dispatchers.IO) {
             // Batch installation may publish hundreds of snapshots in quick succession.
-            loadedExtensionsFlow.debounce(1000L).collect { extensions ->
+            initialized.await()
+            loadedExtensionMapFlow.debounce(1000L).collect { extensions ->
                 try {
-                    startup.rememberPackages(extensions)
+                    startup.rememberPackages(extensions.values)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

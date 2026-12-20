@@ -25,7 +25,7 @@ internal class ExtensionStartup(private val context: Context) {
         }
     }
 
-    fun rememberPackages(extensions: List<Extension.Loaded>) {
+    fun rememberPackages(extensions: Collection<Extension.Loaded>) {
         val packages = buildMap {
             for (extension in extensions) {
                 for (source in extension.sources) put(source.id.toString(), extension.pkgName)
