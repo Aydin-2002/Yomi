@@ -134,9 +134,6 @@ internal object Access {
             if (action != LockAction.RECOVERY) {
                 authenticated = enabled(activity)
                 if (authenticated) activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                if (action == LockAction.DEVICE || action == LockAction.SET || action == LockAction.DISABLE) {
-                    activity.appGraph.securityPreferences.useAuthenticator.set(action == LockAction.DEVICE)
-                }
                 revision.intValue++
             } else {
                 android.widget.Toast.makeText(activity, "Tab sequence saved", android.widget.Toast.LENGTH_SHORT).show()
@@ -160,9 +157,9 @@ internal object Access {
                     if (SystemClock.elapsedRealtime() < waitUntil) {
                         "Please wait a moment."
                     } else {
-                        val ok = withContext(Dispatchers.Default) {
+                        val update = withContext(Dispatchers.Default) {
                             runCatching {
-                                if (current != null && !verify(activity, key, old)) return@runCatching false
+                                if (current != null && !verify(activity, key, old)) return@runCatching null
                                 val edit = p.edit()
                                 when (action) {
                                     LockAction.UNLOCK -> {
@@ -195,10 +192,17 @@ internal object Access {
                                         }
                                     }
                                 }
-                                edit.commit()
-                            }.getOrDefault(false)
+                                edit
+                            }.getOrNull()
                         }
-                        if (ok) {
+                        if (!dialog.isShowing || activity.isFinishing || activity.isDestroyed) {
+                            null
+                        } else if (update != null && (action != LockAction.DEVICE || DeviceLock.supported(activity))) {
+                            // Keep the old gate until the new one is active. Never commit a dismissed dialog.
+                            val device = activity.appGraph.securityPreferences.useAuthenticator
+                            if (action == LockAction.DEVICE) device.set(true)
+                            update.apply()
+                            if (action == LockAction.SET || action == LockAction.DISABLE) device.set(false)
                             complete()
                             null
                         } else {
