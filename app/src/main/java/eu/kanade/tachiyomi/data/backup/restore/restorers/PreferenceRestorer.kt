@@ -34,7 +34,7 @@ class PreferenceRestorer(
         backupCategories: List<BackupCategory>?,
     ) {
         restorePreferences(
-            preferences,
+            preferences.filterNot { it.key == "use_biometric_lock" || it.key == "lock_app_after" },
             preferenceStore,
             backupCategories,
         )
@@ -45,6 +45,7 @@ class PreferenceRestorer(
 
     suspend fun restoreSource(preferences: List<BackupSourcePreferences>) {
         preferences.forEach {
+            if (it.sourceKey.startsWith("yomi.")) return@forEach
             val sourcePrefs = AndroidPreferenceStore(sourcePreferences(it.sourceKey))
             restorePreferences(it.prefs, sourcePrefs)
         }

@@ -9,8 +9,6 @@ import androidx.fragment.app.FragmentActivity
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.tachiyomi.core.security.PrivacyPreferences
 import eu.kanade.tachiyomi.core.security.SecurityPreferences
-import eu.kanade.tachiyomi.util.system.AuthenticatorUtil.authenticate
-import eu.kanade.tachiyomi.util.system.AuthenticatorUtil.isAuthenticationSupported
 import eu.kanade.tachiyomi.util.system.telemetryIncluded
 import mihon.app.di.appGraph
 import tachiyomi.core.common.i18n.stringResource
@@ -43,34 +41,24 @@ object SettingsSecurityScreen : SearchableSettings {
     ): Preference.PreferenceGroup {
         val context = LocalContext.current
         val navigation = cafe.adriel.voyager.navigator.LocalNavigator.current
-        val authSupported = remember { context.isAuthenticationSupported() }
+        val authSupported = app.yomi.DeviceLock.supported(context)
+        val revision = app.yomi.Access.revision.intValue
+        val custom = remember(revision) { app.yomi.Access.enabled(context) }
         val useAuthPref = securityPreferences.useAuthenticator
         val useAuth by useAuthPref.collectAsState()
 
         return Preference.PreferenceGroup(
             title = stringResource(MR.strings.pref_security),
             preferenceItems = listOf(
-                Preference.PreferenceItem.TextPreference(
-                    title = "Yomi PIN or password",
-                    subtitle = "Set, change or remove the app lock. Keep your password safe.",
-                    onClick = { app.yomi.Access.configure(context as androidx.appcompat.app.AppCompatActivity, false) },
-                ),
+                Preference.PreferenceItem.CustomPreference(title = "Require unlock") {
+                    app.yomi.LockSettings(securityPreferences)
+                },
                 Preference.PreferenceItem.TextPreference(
                     title = "Private library access",
                     subtitle = "Configure tab sequence and recovery password",
                     onClick = {
                         app.yomi.Access.recording.value = ""
                         navigation?.popUntilRoot()
-                    },
-                ),
-                Preference.PreferenceItem.SwitchPreference(
-                    preference = useAuthPref,
-                    title = stringResource(MR.strings.lock_with_biometrics),
-                    visible = authSupported,
-                    onValueChanged = {
-                        (context as FragmentActivity).authenticate(
-                            title = context.stringResource(MR.strings.lock_with_biometrics),
-                        )
                     },
                 ),
                 Preference.PreferenceItem.ListPreference(
@@ -84,11 +72,9 @@ object SettingsSecurityScreen : SearchableSettings {
                             }
                         },
                     title = stringResource(MR.strings.lock_when_idle),
-                    visible = authSupported && useAuth,
+                    visible = authSupported && useAuth && !custom,
                     onValueChanged = {
-                        (context as FragmentActivity).authenticate(
-                            title = context.stringResource(MR.strings.lock_when_idle),
-                        )
+                        app.yomi.DeviceLock.confirm(context as FragmentActivity)
                     },
                 ),
 

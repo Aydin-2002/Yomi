@@ -1,47 +1,68 @@
 package eu.kanade.tachiyomi.ui.security
 
-import android.os.Bundle
-import androidx.biometric.BiometricPrompt
-import androidx.fragment.app.FragmentActivity
+import android.view.WindowManager
+import androidx.appcompat.app.AlertDialog
+import androidx.lifecycle.lifecycleScope
+import app.yomi.DeviceLock
+import app.yomi.Fingerprints
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
 import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegate
-import eu.kanade.tachiyomi.util.system.AuthenticatorUtil
-import eu.kanade.tachiyomi.util.system.AuthenticatorUtil.startAuthentication
-import logcat.LogPriority
-import tachiyomi.core.common.i18n.stringResource
-import tachiyomi.core.common.util.system.logcat
-import tachiyomi.i18n.MR
+import kotlinx.coroutines.launch
 
-/**
- * Blank activity with a BiometricPrompt.
- */
 class UnlockActivity : BaseActivity() {
+    private var started = false
+    private var prompt: AlertDialog? = null
+    private var stop: (() -> Unit)? = null
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        startAuthentication(
-            stringResource(MR.strings.unlock_app_title, stringResource(MR.strings.app_name)),
-            confirmationRequired = false,
-            callback = object : AuthenticatorUtil.AuthenticationCallback() {
-                override fun onAuthenticationError(
-                    activity: FragmentActivity?,
-                    errorCode: Int,
-                    errString: CharSequence,
-                ) {
-                    super.onAuthenticationError(activity, errorCode, errString)
-                    logcat(LogPriority.ERROR) { errString.toString() }
-                    finishAffinity()
-                }
-
-                override fun onAuthenticationSucceeded(
-                    activity: FragmentActivity?,
-                    result: BiometricPrompt.AuthenticationResult,
-                ) {
-                    super.onAuthenticationSucceeded(activity, result)
-                    SecureActivityDelegate.unlock()
-                    finish()
+    override fun onPostResume() {
+        super.onPostResume()
+        if (started) return
+        started = true
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (!Fingerprints.available(this)) {
+            credential()
+            return
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Unlock Yomi")
+            .setMessage("Touch the fingerprint sensor or use your device screen lock.")
+            .setPositiveButton("Use screen lock") { _, _ ->
+                stop?.invoke()
+                credential()
+            }
+            .setNegativeButton("Exit") { _, _ -> finishAffinity() }
+            .setOnCancelListener { finishAffinity() }
+            .show()
+        prompt = dialog
+        stop = Fingerprints.listen(
+            this,
+            success = {
+                if (dialog.isShowing && dialog.window?.decorView?.hasWindowFocus() == true) {
+                    dialog.dismiss()
+                    unlock()
                 }
             },
+            hint = { dialog.setMessage(it) },
         )
+    }
+
+    private fun credential() {
+        lifecycleScope.launch {
+            if (DeviceLock.confirm(this@UnlockActivity)) unlock() else finishAffinity()
+        }
+    }
+
+    private fun unlock() {
+        SecureActivityDelegate.unlock()
+        finish()
+    }
+
+    override fun onStop() {
+        stop?.invoke()
+        if (prompt?.isShowing == true) {
+            prompt?.dismiss()
+            started = false
+        }
+        super.onStop()
     }
 }
