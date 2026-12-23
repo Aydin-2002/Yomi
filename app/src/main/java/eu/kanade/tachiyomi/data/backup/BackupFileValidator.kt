@@ -50,12 +50,19 @@ class BackupFileValidator(
             .map { it.name }
             .sorted()
 
-        return Results(missingSources, missingTrackers)
+        return Results(
+            missingSources,
+            missingTrackers,
+            backup.yomiExtensions.distinctBy { it.packageName }.size,
+            backup.backupExtensionStores.map { it.indexUrl }.distinct(),
+        )
     }
 
     data class Results(
         val missingSources: List<String>,
         val missingTrackers: List<String>,
+        val extensionCount: Int = 0,
+        val storeUrls: List<String> = emptyList(),
     )
 
     // Only the field validation reads, so decoding skips the rest of each entry

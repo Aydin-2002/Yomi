@@ -9,6 +9,7 @@ data class RestoreOptions(
     val appSettings: Boolean = true,
     val extensionStores: Boolean = true,
     val sourceSettings: Boolean = true,
+    val installExtensions: Boolean = false,
 ) {
 
     fun asBooleanArray() = booleanArrayOf(
@@ -17,6 +18,7 @@ data class RestoreOptions(
         appSettings,
         extensionStores,
         sourceSettings,
+        installExtensions,
     )
 
     fun canRestore() = libraryEntries || categories || appSettings || extensionStores || sourceSettings
@@ -56,6 +58,7 @@ data class RestoreOptions(
             appSettings = array[2],
             extensionStores = array[3],
             sourceSettings = array[4],
+            installExtensions = array.getOrNull(5) == true,
         )
     }
 

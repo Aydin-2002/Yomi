@@ -30,6 +30,24 @@ class BackupStreamTest {
     private val parser = ProtoBuf
 
     @Test
+    fun `extension inventory survives streaming without library entries`() {
+        val saved = List(700) {
+            eu.kanade.tachiyomi.data.backup.models.SavedExtension("test.$it", listOf("key"))
+        }
+        val data = Backup(backupManga = emptyList(), yomiExtensions = saved)
+        read(write(data)).second.yomiExtensions shouldBe saved
+        read(encode(backup())).second.yomiExtensions.size shouldBe 0
+    }
+
+    @Test
+    fun `installation requires explicit confirmation even for old restore jobs`() {
+        val request = eu.kanade.tachiyomi.data.backup.restore.RestoreOptions(installExtensions = true)
+        val options = eu.kanade.tachiyomi.data.backup.restore.RestoreOptions.Companion
+        options.fromBooleanArray(request.asBooleanArray()).installExtensions shouldBe true
+        options.fromBooleanArray(request.asBooleanArray().copyOf(5)).installExtensions shouldBe false
+    }
+
+    @Test
     fun `writer output is the plain encoding`() {
         val backup = backup()
 

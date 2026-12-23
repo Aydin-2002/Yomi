@@ -63,6 +63,33 @@ class RestoreBackupScreen(
             assistedMetroViewModel<RestoreBackupViewModel, RestoreBackupViewModel.Factory> { create(uri = uri) }
         val state by viewModel.state.collectAsState()
 
+        val prompt = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+        fun restore(install: Boolean) {
+            prompt.value = false
+            viewModel.startRestore(install)
+            navigator.pop()
+        }
+        if (prompt.value) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { prompt.value = false },
+                title = { Text("Install previous extensions?") },
+                text = {
+                    val urls = state.storeUrls.take(4).joinToString("\n")
+                    Text(
+                        "Found ${state.extensionCount} extensions. Install missing ones from these stores? " +
+                            "Only proceed if you trust this backup. Cancel restores the rest without installing.\n\n" +
+                            urls + if (state.storeUrls.size > 4) "\n…" else "",
+                    )
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = { restore(true) }) { Text("OK") }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { restore(false) }) { Text("Cancel") }
+                },
+            )
+        }
+
         Scaffold(
             topBar = {
                 AppBar(
@@ -77,8 +104,11 @@ class RestoreBackupScreen(
                 actionLabel = stringResource(MR.strings.action_restore),
                 actionEnabled = state.canRestore && state.options.canRestore(),
                 onClickAction = {
-                    viewModel.startRestore()
-                    navigator.pop()
+                    if (state.options.extensionStores && state.extensionCount > 0) {
+                        prompt.value = true
+                    } else {
+                        restore(false)
+                    }
                 },
             ) {
                 if (DeviceUtil.isMiui && DeviceUtil.isMiuiOptimizationDisabled()) {
@@ -207,11 +237,11 @@ class RestoreBackupViewModel(
         }
     }
 
-    fun startRestore() {
+    fun startRestore(install: Boolean) {
         BackupRestoreWorker.start(
             workManager = context.workManager,
             uri = uri.toUri(),
-            options = state.value.options,
+            options = state.value.options.copy(installExtensions = install),
         )
     }
 
@@ -226,6 +256,7 @@ class RestoreBackupViewModel(
             return
         }
 
+        state.update { it.copy(extensionCount = results.extensionCount, storeUrls = results.storeUrls) }
         if (results.missingSources.isNotEmpty() || results.missingTrackers.isNotEmpty()) {
             setError(
                 error = MissingRestoreComponents(uri, results.missingSources, results.missingTrackers),
@@ -250,6 +281,8 @@ class RestoreBackupViewModel(
     data class State(
         val error: Any? = null,
         val canRestore: Boolean = false,
+        val extensionCount: Int = 0,
+        val storeUrls: List<String> = emptyList(),
         val options: RestoreOptions = RestoreOptions(),
     )
 }

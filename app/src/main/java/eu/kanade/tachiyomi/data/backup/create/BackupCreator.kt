@@ -21,10 +21,12 @@ import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.BackupSource
 import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
+import eu.kanade.tachiyomi.data.backup.models.SavedExtension
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.serialization.protobuf.ProtoBuf
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import okio.buffer
 import okio.gzip
 import okio.sink
@@ -106,6 +108,7 @@ class BackupCreator(
                             backupCategories = backupCategories(options),
                             backupSources = backupSources(sourceIds),
                             backupPreferences = backupAppPreferences(options),
+                            yomiExtensions = if (options.extensionStores) installedExtensions() else emptyList(),
                             backupExtensionStores = backupExtensionStores(options),
                             backupSourcePreferences = backupSourcePreferences(options),
                         ),
@@ -151,6 +154,13 @@ class BackupCreator(
         if (!options.appSettings) return emptyList()
 
         return preferenceBackupCreator.createApp(includePrivatePreferences = options.privateSettings)
+    }
+
+    private suspend fun installedExtensions(): List<SavedExtension> {
+        val manager = context.appGraph.extensionManager
+        return (manager.getLoadedExtensions() + manager.getNotLoadedExtensions())
+            .distinctBy { it.pkgName }
+            .map { SavedExtension(it.pkgName, it.signatures) }
     }
 
     private suspend fun backupExtensionStores(options: BackupOptions): List<BackupExtensionStore> {

@@ -120,7 +120,11 @@ class CreateBackupScreen : Screen() {
     ) {
         options.forEach { option ->
             LabeledCheckbox(
-                label = stringResource(option.label),
+                label = if (option.label == tachiyomi.i18n.MR.strings.extensionStores) {
+                    "Extension stores and installed extensions"
+                } else {
+                    stringResource(option.label)
+                },
                 checked = option.getter(state.options),
                 onCheckedChange = {
                     model.toggle(option.setter, it)

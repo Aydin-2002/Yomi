@@ -12,19 +12,26 @@ import eu.kanade.tachiyomi.data.backup.models.BackupExtensionStore
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.BackupSource
 import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
+import eu.kanade.tachiyomi.data.backup.models.SavedExtension
 import eu.kanade.tachiyomi.data.backup.restore.restorers.CategoriesRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.ExtensionStoreRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.MangaRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.PreferenceRestorer
 import eu.kanade.tachiyomi.data.download.DownloadCache
+import eu.kanade.tachiyomi.extension.model.InstallStep
 import eu.kanade.tachiyomi.util.system.createFileInCacheDir
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.chunked
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.source.repository.StubSourceRepository
@@ -99,6 +106,13 @@ class BackupRestorer(
     private suspend fun restoreFromFile(uri: Uri, options: RestoreOptions) {
         val (entryCount, backup) = backupDecoder.decodeMetadata(uri)
 
+        val requested = if (options.extensionStores && options.installExtensions && !isSync) {
+            backup.yomiExtensions.distinctBy { it.packageName }
+        } else {
+            emptyList()
+        }
+        restoreAmount += requested.size
+
         // Store source mapping for error messages
         val backupMaps = backup.backupSources
         sourceMapping = backupMaps.associate { it.sourceId to it.name }
@@ -148,6 +162,47 @@ class BackupRestorer(
             }
 
             // TODO: optionally trigger online library + tracker update
+        }
+
+        // Wait for the store writes and library restore to finish before looking up packages.
+        if (requested.isNotEmpty()) installMissing(requested, backup.backupExtensionStores)
+    }
+
+    private suspend fun installMissing(requested: List<SavedExtension>, stores: List<BackupExtensionStore>) {
+        val manager = context.appGraph.extensionManager
+        val installed = (manager.getLoadedExtensions() + manager.getNotLoadedExtensions())
+            .mapTo(hashSetOf()) { it.pkgName }
+        val allowed = stores.mapTo(hashSetOf()) { it.indexUrl to it.signingKey }
+        val catalog = if (requested.any { it.packageName !in installed }) {
+            context.appGraph.extensionStoreRepository.fetchExtensions()
+                .filter { (it.store.indexUrl to it.store.signingKey) in allowed }
+                .groupBy { it.pkgName }
+        } else {
+            emptyMap()
+        }
+        for (entry in requested) {
+            currentCoroutineContext().ensureActive()
+            val name = entry.packageName
+            if (name !in installed) {
+                val match = catalog[name].orEmpty()
+                    .filter { it.store.signingKey in entry.signatures }
+                    .maxByOrNull { it.versionCode }
+                val success = try {
+                    match != null && withTimeoutOrNull(120_000L) {
+                        manager.installBatchItem(match).first { it.isCompleted() }
+                    } == InstallStep.Installed
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
+                }
+                if (!success) {
+                    val reason = if (match == null) "No matching signed package" else "Install failed"
+                    errors.add(Date() to "$reason — $name")
+                }
+            }
+            val progress = restoreProgress.incrementAndFetch()
+            notifier.showRestoreProgress("Extensions", progress, restoreAmount, isSync)
         }
     }
 
