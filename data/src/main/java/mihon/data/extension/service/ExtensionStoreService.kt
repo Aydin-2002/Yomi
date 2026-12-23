@@ -91,16 +91,15 @@ class ExtensionStoreService(
                         .toAvailableExtensions(store)
                 }
             } else if (!store.isLegacy) {
-                val response = network.client.newCall(GET(store.indexUrl)).awaitSuccess()
-                response.body.source().decompressIfGzipped().use { source ->
-                    when (source.peek().readByte()) {
-                        // "{..."
-                        0x7B.toByte() -> json.decodeFromBufferedSource<NetworkExtensionStore>(source)
-                        else -> protoBuf.decodeFromByteArray<NetworkExtensionStore>(source.readByteArray())
+                loadInlineIndex(store) { url ->
+                    val response = network.client.newCall(GET(url)).awaitSuccess()
+                    response.body.source().decompressIfGzipped().use { source ->
+                        when (source.peek().readByte()) {
+                            0x7B.toByte() -> json.decodeFromBufferedSource<NetworkExtensionStore>(source)
+                            else -> protoBuf.decodeFromByteArray<NetworkExtensionStore>(source.readByteArray())
+                        }
                     }
-                        .extensionList!!
-                        .toAvailableExtensions(store)
-                }
+                }.toAvailableExtensions(store)
             } else {
                 val storeBaseUrl = store.indexUrl.removeSuffix("/repo.json")
                 val response = network.client.newCall(GET("$storeBaseUrl/index.min.json")).awaitSuccess()
@@ -127,5 +126,34 @@ class ExtensionStoreService(
         }
 
         return if (isGzip) gzip().buffer() else this
+    }
+}
+
+private const val KEIYOUSHI_CDN = "https://cdn.jsdelivr.net/gh/keiyoushi/extensions@repo/index.pb"
+private const val KEIYOUSHI_RAW = "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.pb"
+
+// Only these two URLs refer to the same Keiyoushi repo branch. Keep the saved store identity for APK checks.
+suspend fun loadInlineIndex(
+    store: ExtensionStore,
+    fetch: suspend (String) -> NetworkExtensionStore,
+): NetworkExtensionStore.ExtensionList {
+    val alternate = when (store.indexUrl) {
+        KEIYOUSHI_CDN -> KEIYOUSHI_RAW
+        KEIYOUSHI_RAW -> KEIYOUSHI_CDN
+        else -> return requireNotNull(fetch(store.indexUrl).extensionList)
+    }
+    suspend fun verified(url: String): NetworkExtensionStore.ExtensionList {
+        val index = fetch(url)
+        if (index.signingKey != store.signingKey) throw SecurityException("Store signing key changed")
+        return requireNotNull(index.extensionList?.takeIf { it.extensions.isNotEmpty() })
+    }
+    return try {
+        verified(store.indexUrl)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: SecurityException) {
+        throw e
+    } catch (_: Exception) {
+        verified(alternate)
     }
 }

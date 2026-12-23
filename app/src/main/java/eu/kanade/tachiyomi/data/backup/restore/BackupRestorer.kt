@@ -18,6 +18,7 @@ import eu.kanade.tachiyomi.data.backup.restore.restorers.ExtensionStoreRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.MangaRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.PreferenceRestorer
 import eu.kanade.tachiyomi.data.download.DownloadCache
+import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.InstallStep
 import eu.kanade.tachiyomi.util.system.createFileInCacheDir
 import kotlinx.coroutines.CancellationException
@@ -32,6 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import mihon.app.di.appGraph
+import mihon.data.extension.service.ExtensionStoreService
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.source.repository.StubSourceRepository
@@ -56,6 +58,7 @@ class BackupRestorer(
     private val categoriesRestorer: CategoriesRestorer,
     private val preferenceRestorer: PreferenceRestorer,
     private val extensionStoreRestorer: ExtensionStoreRestorer,
+    private val storeService: ExtensionStoreService,
     private val mangaRestorer: MangaRestorer,
     private val backupDecoder: BackupDecoder,
     private val sourceManager: SourceManager,
@@ -172,14 +175,33 @@ class BackupRestorer(
         val manager = context.appGraph.extensionManager
         val installed = (manager.getLoadedExtensions() + manager.getNotLoadedExtensions())
             .mapTo(hashSetOf()) { it.pkgName }
-        val allowed = stores.mapTo(hashSetOf()) { it.indexUrl to it.signingKey }
-        val catalog = if (requested.any { it.packageName !in installed }) {
-            context.appGraph.extensionStoreRepository.fetchExtensions()
-                .filter { (it.store.indexUrl to it.store.signingKey) in allowed }
-                .groupBy { it.pkgName }
-        } else {
-            emptyMap()
+        val allowed = stores.associateBy { it.indexUrl to it.signingKey }
+        val unavailable = mutableSetOf<String>()
+        val available = mutableListOf<Extension.Available>()
+        if (requested.any { it.packageName !in installed }) {
+            val saved = context.appGraph.extensionStoreRepository.getAll().associateBy { it.indexUrl to it.signingKey }
+            if (allowed.isEmpty()) errors.add(Date() to "No extension stores in backup. Cannot install extensions.")
+            for ((identity, backup) in allowed) {
+                currentCoroutineContext().ensureActive()
+                val store = saved[identity]
+                val result = store?.let { storeService.getExtensions(it) }
+                val entries = result?.getOrNull()
+                if (entries.isNullOrEmpty()) {
+                    unavailable.add(backup.signingKey)
+                    val error = result?.exceptionOrNull()
+                    val reason = when {
+                        store == null -> "Store was not restored"
+                        error is SecurityException -> "Store signing key changed. Installation blocked"
+                        error != null -> "Cannot load extension index (${error.javaClass.simpleName})"
+                        else -> "Empty extension index"
+                    }
+                    errors.add(Date() to "$reason — ${backup.name}. Retry Extension stores for missing packages.")
+                } else {
+                    available.addAll(entries)
+                }
+            }
         }
+        val catalog = available.groupBy { it.pkgName }
         for (entry in requested) {
             currentCoroutineContext().ensureActive()
             val name = entry.packageName
@@ -187,19 +209,25 @@ class BackupRestorer(
                 val match = catalog[name].orEmpty()
                     .filter { it.store.signingKey in entry.signatures }
                     .maxByOrNull { it.versionCode }
-                val success = try {
-                    match != null && withTimeoutOrNull(120_000L) {
-                        manager.installBatchItem(match).first { it.isCompleted() }
-                    } == InstallStep.Installed
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    false
+                val reason = if (match == null) {
+                    missingExtensionReason(entry, name in catalog, unavailable, allowed.isNotEmpty())
+                } else {
+                    try {
+                        val step = withTimeoutOrNull(120_000L) {
+                            manager.installBatchItem(match).first { it.isCompleted() }
+                        }
+                        when (step) {
+                            InstallStep.Installed -> null
+                            null -> "Install timed out"
+                            else -> "Download or installation failed"
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        "Install failed (${e.javaClass.simpleName})"
+                    }
                 }
-                if (!success) {
-                    val reason = if (match == null) "No matching signed package" else "Install failed"
-                    errors.add(Date() to "$reason — $name")
-                }
+                if (reason != null) errors.add(Date() to "$reason — $name")
             }
             val progress = restoreProgress.incrementAndFetch()
             notifier.showRestoreProgress("Extensions", progress, restoreAmount, isSync)
@@ -349,4 +377,18 @@ class BackupRestorer(
         }
         return File("")
     }
+}
+
+// A failed store already has one actionable error. An absent catalog cannot prove a package is missing.
+internal fun missingExtensionReason(
+    entry: SavedExtension,
+    listed: Boolean,
+    unavailableKeys: Set<String>,
+    hasStores: Boolean,
+): String? = when {
+    !hasStores -> null
+    entry.signatures.isEmpty() -> "No signing key saved in backup"
+    entry.signatures.any { it in unavailableKeys } -> null
+    listed -> "Package signing key differs from backup"
+    else -> "Package not listed in restored stores"
 }
