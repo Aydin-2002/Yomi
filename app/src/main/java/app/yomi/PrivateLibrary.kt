@@ -19,6 +19,7 @@ import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
+import eu.kanade.tachiyomi.util.lang.compareToCaseInsensitiveNaturalOrder
 import eu.kanade.tachiyomi.util.system.isRunning
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.currentCoroutineContext
@@ -29,6 +30,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import mihon.core.archive.archiveReader
 import mihon.core.common.extensions.toByteArray
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.repository.MangaRepository
@@ -37,7 +39,10 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.util.UUID
-import java.util.zip.ZipInputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+internal class MoveIssue(val detail: String) : Exception(detail)
 
 @Serializable
 internal data class PrivateBook(
@@ -51,6 +56,8 @@ internal data class PrivateBook(
     val failed: Boolean = false,
     val cover: String? = null,
     val archived: Boolean = false,
+    val archives: Set<String> = emptySet(),
+    val info: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -81,7 +88,7 @@ class PrivateLibrary(
     internal suspend fun load(): Shelf = writer.withLock {
         val shelf = read()
         val live = shelf.books.flatMap {
-            it.pages.values.flatten() + listOfNotNull(it.customCover, it.cover)
+            it.pages.values.flatten() + it.info.values + listOfNotNull(it.customCover, it.cover)
         }.toHashSet()
         if (index.isFile) dir.listFiles()?.filter { it.name.length == 36 && it.name !in live }?.forEach { it.delete() }
         shelf
@@ -130,21 +137,31 @@ class PrivateLibrary(
         return output.toByteArray()
     }
 
-    private fun importPages(folder: UniFile, expected: List<String>? = null): List<String> {
+    private fun importPages(
+        folder: UniFile,
+        expected: List<String>? = null,
+        metadata: (ByteArray) -> Unit = {},
+    ): List<String> {
         val pages = mutableListOf<Pair<String, String>>()
         fun add(name: String, input: InputStream) {
-            if (name.equals("ComicInfo.xml", true) || name == ".nomedia") return
-            check(name.substringAfterLast('.').lowercase() in imageTypes)
+            if (name.substringAfterLast('/') == ".nomedia") return
+            if (name.substringAfterLast('/').equals("ComicInfo.xml", true)) {
+                metadata(input.pageBytes())
+                return
+            }
+            if (name.substringAfterLast('.').lowercase() !in imageTypes) {
+                throw MoveIssue("Unsupported file inside a chapter. Check the download before moving it.")
+            }
             val bytes = input.pageBytes()
             pages.add(name to if (expected == null) store(bytes) else digest(bytes))
         }
         if (folder.isFile) {
             check(folder.name.orEmpty().endsWith(".cbz", true))
-            ZipInputStream(folder.openInputStream().buffered()).use { zip ->
-                while (true) {
-                    val entry = zip.nextEntry ?: break
-                    if (!entry.isDirectory) add(entry.name, zip)
-                    zip.closeEntry()
+            folder.archiveReader(context).use { archive ->
+                val names = archive.useEntries { files -> files.filter { it.isFile }.map { it.name }.toList() }
+                check(names.distinct().size == names.size)
+                for (name in names) {
+                    checkNotNull(archive.getInputStream(name)).use { add(name, it) }
                 }
             }
         } else {
@@ -153,8 +170,9 @@ class PrivateLibrary(
                 file.openInputStream().use { add(checkNotNull(file.name), it) }
             }
         }
-        check(pages.isNotEmpty())
-        val sorted = pages.sortedBy { it.first }.map { it.second }
+        if (pages.isEmpty()) throw MoveIssue("No readable pages in this chapter.")
+        val sorted = pages.sortedWith { a, b -> a.first.compareToCaseInsensitiveNaturalOrder(b.first) }
+            .map { it.second }
         if (expected != null) check(expected.map { digest(local(it)) } == sorted)
         return sorted
     }
@@ -163,6 +181,28 @@ class PrivateLibrary(
         java.security.MessageDigest.getInstance("SHA-256").digest(bytes),
         android.util.Base64.NO_WRAP,
     )
+
+    private fun identify(entry: UniFile, manga: BackupManga): BackupChapter {
+        val candidates = manga.chapters.filter {
+            entry.name in provider.getValidChapterDirNames(it.name, it.scanlator, it.url)
+        }
+        val exact = candidates.filter {
+            val name = provider.getChapterDirName(it.name, it.scanlator, it.url)
+            entry.name == name || entry.name == "$name.cbz"
+        }
+        return exact.singleOrNull() ?: candidates.singleOrNull()
+            ?: throw MoveIssue("Unrecognized or ambiguous chapter. Check for duplicate or unfinished downloads.")
+    }
+
+    private fun verifyChapter(entry: UniFile, book: PrivateBook, url: String) {
+        val info = book.info[url]
+        var found = false
+        importPages(entry, checkNotNull(book.pages[url])) { xml ->
+            if (info != null) check(local(info).contentEquals(xml))
+            found = true
+        }
+        check(info == null || found)
+    }
 
     internal suspend fun hide(manga: Manga): Shelf = writer.withLock {
         val shelf = read()
@@ -178,13 +218,17 @@ class PrivateLibrary(
         }
         check(entries.isNotEmpty() || downloads.getDownloadCount(manga) == 0)
         val pages = mutableMapOf<String, List<String>>()
+        val archives = mutableSetOf<String>()
+        val info = mutableMapOf<String, String>()
         for (entry in entries) {
             currentCoroutineContext().ensureActive()
-            val chapter = backup.chapters.single {
-                entry.name in provider.getValidChapterDirNames(it.name, it.scanlator, it.url)
+            val chapter = identify(entry, backup)
+            if (chapter.url in pages) throw MoveIssue("Duplicate chapter download. Originals kept.")
+            if (entry.isFile) archives.add(chapter.url)
+            pages[chapter.url] = importPages(entry) { bytes ->
+                check(chapter.url !in info)
+                info[chapter.url] = store(bytes)
             }
-            check(chapter.url !in pages)
-            pages[chapter.url] = importPages(entry)
         }
         val cover = covers.getCustomCoverFile(manga.id).takeIf {
             it.isFile
@@ -203,6 +247,8 @@ class PrivateLibrary(
                 null
             },
             pending = manga.id,
+            archives = archives,
+            info = info,
         )
         checkIdle(manga)
         val staged = shelf.replace(book)
@@ -243,13 +289,13 @@ class PrivateLibrary(
         check(json.encodeToString(current) == json.encodeToString(book.manga))
         val root = provider.findMangaDir(manga.title, source)
         if (root != null) {
-            for (entry in checkNotNull(root.listFiles())) {
-                if (entry.name != ".nomedia") {
-                    val chapter = book.manga.chapters.single {
-                        entry.name in provider.getValidChapterDirNames(it.name, it.scanlator, it.url)
-                    }
-                    importPages(entry, checkNotNull(book.pages[chapter.url]))
-                }
+            val entries = checkNotNull(root.listFiles())
+            for (entry in entries) {
+                currentCoroutineContext().ensureActive()
+                if (entry.name != ".nomedia") verifyChapter(entry, book, identify(entry, book.manga).url)
+            }
+            checkIdle(manga)
+            for (entry in entries) {
                 check(entry.delete())
             }
             check(checkNotNull(root.listFiles()).isEmpty() && root.delete())
@@ -286,23 +332,19 @@ class PrivateLibrary(
                 it.source == manga.source && it.url != manga.url && provider.getMangaDirName(it.title) == folderName
             },
         )
+        check(book.pending == null)
         for ((url, pages) in book.pages) {
             val chapter = manga.chapters.single { it.url == url }
             val root = provider.getMangaDir(manga.title, source).getOrThrow()
             val name = provider.getChapterDirName(chapter.name, chapter.scanlator, chapter.url)
-            val folder = root.findFile(name) ?: checkNotNull(root.createDirectory(name))
-            pages.forEachIndexed { index, key ->
-                currentCoroutineContext().ensureActive()
-                val data = VaultCrypto.read(File(dir, key))
-                val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size, options)
-                val ext = options.outMimeType?.substringAfter('/')?.takeIf { it in imageTypes } ?: "jpg"
-                val filename = (index + 1).toString().padStart(6, '0') + "." + ext
-                val dest = folder.findFile(filename) ?: checkNotNull(folder.createFile(filename)).also {
-                    it.openOutputStream().use { out -> out.write(data) }
-                }
-                check(dest.openInputStream().use { it.pageBytes() }.contentEquals(data))
+            val original = provider.getValidChapterDirNames(chapter.name, chapter.scanlator, chapter.url)
+                .distinct().mapNotNull { root.findFile(it) }
+            if (original.isNotEmpty()) {
+                if (original.size != 1) throw MoveIssue("Multiple existing downloads. No files replaced.")
+                verifyChapter(original.single(), book, url)
+                continue
             }
+            exportChapter(root, name, book, url, pages)
         }
         restorer.restore(listOf(manga), book.originalCategories)
         val restored = checkNotNull(repository.getMangaByUrlAndSourceId(manga.url, manga.source))
@@ -319,8 +361,53 @@ class PrivateLibrary(
         )
         val updated = shelf.copy(books = shelf.books.filterNot { it.id == id })
         save(updated)
-        (book.pages.values.flatten() + listOfNotNull(book.customCover, book.cover)).forEach { File(dir, it).delete() }
+        val keys = book.pages.values.flatten() + book.info.values + listOfNotNull(book.customCover, book.cover)
+        keys.forEach { File(dir, it).delete() }
         updated
+    }
+
+    private suspend fun exportChapter(
+        root: UniFile,
+        name: String,
+        book: PrivateBook,
+        url: String,
+        pages: List<String>,
+    ) {
+        val cbz = url in book.archives
+        val target = if (cbz) "$name.cbz" else name
+        val staged = ".yomi-${book.id}-${digest(url.toByteArray()).take(16).replace('/', '_')}" +
+            if (cbz) ".cbz" else ""
+        root.findFile(staged)?.let { check(it.delete()) }
+        val folder = checkNotNull(if (cbz) root.createFile(staged) else root.createDirectory(staged))
+        try {
+            val zip = if (cbz) ZipOutputStream(folder.openOutputStream().buffered()) else null
+            zip.use {
+                fun write(filename: String, data: ByteArray) {
+                    if (zip == null) {
+                        checkNotNull(folder.createFile(filename)).openOutputStream().use { out -> out.write(data) }
+                    } else {
+                        zip.putNextEntry(ZipEntry(filename))
+                        zip.write(data)
+                        zip.closeEntry()
+                    }
+                }
+                book.info[url]?.let { write("ComicInfo.xml", local(it)) }
+                pages.forEachIndexed { index, key ->
+                    currentCoroutineContext().ensureActive()
+                    val data = VaultCrypto.read(File(dir, key))
+                    val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size, options)
+                    val ext = options.outMimeType?.substringAfter('/')?.takeIf { it in imageTypes } ?: "jpg"
+                    val filename = (index + 1).toString().padStart(6, '0') + "." + ext
+                    write(filename, data)
+                }
+            }
+            verifyChapter(folder, book, url)
+            check(root.findFile(target) == null && folder.renameTo(target))
+        } catch (e: Exception) {
+            folder.delete()
+            throw e
+        }
     }
 
     internal suspend fun refresh(book: PrivateBook, target: Pair<Long, SManga>? = null): PrivateBook {
@@ -350,6 +437,16 @@ class PrivateLibrary(
         }
         require(entries.isNotEmpty())
         val chaptersByNumber = if (target == null) emptyMap() else entries.groupBy { it.chapterNumber }
+        if (target != null) {
+            for (chapter in manga.chapters) {
+                if (!chapter.read && !chapter.bookmark && chapter.lastPageRead == 0L) continue
+                val number = chapter.chapterNumber
+                if (number < 0 || progressByNumber[number]?.size != 1 || chaptersByNumber[number]?.size != 1) {
+                    throw MoveIssue("Progress cannot be matched safely. Choose a different source.")
+                }
+            }
+        }
+        val remapped = mutableMapOf<String, String>()
         val downloadsByUrl = if (target == null) {
             book.pages
         } else {
@@ -357,7 +454,7 @@ class PrivateLibrary(
                 val previous = old.getValue(url)
                 require(previous.chapterNumber >= 0)
                 check(progressByNumber[previous.chapterNumber]?.size == 1)
-                chaptersByNumber.getValue(previous.chapterNumber).single().url
+                chaptersByNumber.getValue(previous.chapterNumber).single().url.also { remapped[url] = it }
             }
         }
         check(downloadsByUrl.size == book.pages.size)
@@ -383,6 +480,8 @@ class PrivateLibrary(
         return book.copy(
             failed = false,
             pages = downloadsByUrl,
+            archives = book.archives.mapTo(mutableSetOf()) { remapped[it] ?: it },
+            info = book.info.mapKeys { remapped[it.key] ?: it.key },
             cover = if (target == null) book.cover else null,
         )
     }

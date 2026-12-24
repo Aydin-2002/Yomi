@@ -123,6 +123,10 @@ private fun PrivateContents(close: () -> Unit) {
                 withContext(Dispatchers.IO) { action() }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: MoveIssue) {
+                error = e.detail
+            } catch (_: java.io.IOException) {
+                error = "Could not read or write files. Check storage and retry the pending move."
             } catch (_: Exception) {
                 error = "Could not finish. Check sources, storage and pending moves. Completed moves are kept."
             } finally {
@@ -206,7 +210,7 @@ private fun PrivateContents(close: () -> Unit) {
                                     it.id !in ids || it.pending != null -> it
                                     titles && (chapters || it.pages.isEmpty()) -> null
                                     titles -> it.copy(archived = true)
-                                    else -> it.copy(pages = emptyMap())
+                                    else -> it.copy(pages = emptyMap(), archives = emptySet(), info = emptyMap())
                                 }
                             },
                         )
