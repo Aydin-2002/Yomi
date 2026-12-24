@@ -47,11 +47,13 @@ import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.automirroredrounded.ArrowBack
 import mihon.icons.materialsymbols.rounded.Add
+import mihon.icons.materialsymbols.rounded.Check
 import mihon.icons.materialsymbols.rounded.Delete
 import mihon.icons.materialsymbols.rounded.Download
 import mihon.icons.materialsymbols.rounded.FilterList
 import mihon.icons.materialsymbols.rounded.Folder
 import mihon.icons.materialsymbols.rounded.MoreVert
+import mihon.icons.materialsymbols.rounded.RemoveDone
 import mihon.icons.materialsymbols.rounded.Search
 
 @Composable
@@ -109,7 +111,7 @@ private fun PrivateContents(close: () -> Unit) {
             withContext(Dispatchers.IO) {
                 library.edit { old -> if (sorted.toSet() == old.groups.toSet()) old.copy(groups = sorted) else old }
             }
-            reload()
+            refreshId++
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -239,6 +241,25 @@ private fun PrivateContents(close: () -> Unit) {
     }
 
     when (dialog) {
+        "Download titles" -> PrivatePrompt(
+            "Download chapters?",
+            "Queue all missing chapters for the selected titles?",
+            "Download",
+            {
+                dialog = ""
+                if (book != null) selection = emptySet()
+            },
+        ) {
+            val ids = selection
+            dialog = ""
+            selection = emptySet()
+            val targets = shelf.books.filter { it.id in ids && it.pending == null }
+            queue.addAll(
+                targets.flatMap { entry ->
+                    entry.manga.chapters.filterNot { it.url in entry.pages }.map { PrivateTask(entry.id, it.url) }
+                },
+            )
+        }
         IMPORT -> PrivatePrompt(
             "Move ${selection.size} to private?",
             "Titles and downloads move into encrypted app storage. Uninstalling deletes private data. " +
@@ -332,16 +353,14 @@ private fun PrivateContents(close: () -> Unit) {
                 selection.isNotEmpty() && public != null -> {
                     TextButton(onClick = { dialog = IMPORT }) { Text("Move") }
                 }
-                selection.isNotEmpty() -> {
-                    TextButton(onClick = {
-                        guard(selection) { migration = shelf.books.filter { it.id in selection } }
-                    }) { Text("Migrate") }
-                    IconButton(onClick = { dialog = ASSIGN }) { Icon(MaterialSymbols.Rounded.Folder, ASSIGN) }
-                    IconButton(onClick = { guard(selection) { dialog = REMOVE } }) {
-                        Icon(MaterialSymbols.Rounded.Delete, REMOVE)
-                    }
-                }
+                selection.isNotEmpty() -> Unit
                 book != null && book.pending == null -> {
+                    IconButton(onClick = {
+                        selection = setOf(book.id)
+                        dialog = "Download titles"
+                    }) {
+                        Icon(MaterialSymbols.Rounded.Download, "Download chapters")
+                    }
                     IconButton(onClick = { parts.sheet = true }) { Icon(MaterialSymbols.Rounded.FilterList, "Filter") }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(MaterialSymbols.Rounded.MoreVert, "More") }
@@ -389,7 +408,7 @@ private fun PrivateContents(close: () -> Unit) {
                     }) { Icon(MaterialSymbols.Rounded.Add, IMPORT) }
                 }
             }
-            if (top) TextButton(onClick = close) { Text("Lock") }
+            if (top && screen == PRIVATE_MORE) TextButton(onClick = close) { Text("Lock") }
         }
         if (error.isNotEmpty()) Text(error, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -444,8 +463,10 @@ private fun PrivateContents(close: () -> Unit) {
                     updating = busy,
                     options = options,
                     resume = { entry ->
-                        selected = entry.id
-                        chapter = entry.resumeChapter()
+                        if (!busy) {
+                            selected = entry.id
+                            chapter = entry.resumeChapter()
+                        }
                     },
                     selectAll = { if (!busy) selection = it },
                 )
@@ -489,6 +510,39 @@ private fun PrivateContents(close: () -> Unit) {
                         }
                     },
                 )
+            }
+        }
+        if (selection.isNotEmpty() && public == null && book == null) {
+            androidx.compose.material3.BottomAppBar {
+                IconButton(onClick = { dialog = ASSIGN }) { Icon(MaterialSymbols.Rounded.Folder, ASSIGN) }
+                val ids = selection
+                fun updateTitles(mark: Boolean) {
+                    selection = emptySet()
+                    run {
+                        library.edit { old ->
+                            old.books.filter { it.id in ids && it.pending == null }.forEach { item ->
+                                item.manga.chapters.forEach { part ->
+                                    part.read = mark
+                                    if (!mark) part.lastPageRead = 0
+                                }
+                            }
+                            old
+                        }
+                    }
+                }
+                IconButton(onClick = { updateTitles(true) }) { Icon(MaterialSymbols.Rounded.Check, "Mark read") }
+                IconButton(onClick = {
+                    updateTitles(false)
+                }) { Icon(MaterialSymbols.Rounded.RemoveDone, "Mark unread") }
+                IconButton(onClick = { dialog = "Download titles" }) {
+                    Icon(MaterialSymbols.Rounded.Download, "Download")
+                }
+                TextButton(onClick = {
+                    guard(ids) { migration = shelf.books.filter { it.id in ids } }
+                }) { Text("Migrate") }
+                IconButton(onClick = {
+                    guard(ids) { dialog = REMOVE }
+                }) { Icon(MaterialSymbols.Rounded.Delete, REMOVE) }
             }
         }
         if (top) {

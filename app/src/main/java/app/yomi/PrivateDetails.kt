@@ -38,15 +38,21 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
 import eu.kanade.presentation.manga.components.MangaChapterListItem
-import eu.kanade.tachiyomi.data.download.model.Download
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.BookmarkAdd
+import mihon.icons.materialsymbols.rounded.BookmarkRemove
+import mihon.icons.materialsymbols.rounded.Check
 import mihon.icons.materialsymbols.rounded.Close
+import mihon.icons.materialsymbols.rounded.Delete
+import mihon.icons.materialsymbols.rounded.Download
+import mihon.icons.materialsymbols.rounded.RemoveDone
 import tachiyomi.domain.library.service.LibraryPreferences
+import eu.kanade.tachiyomi.data.download.model.Download as ChapterDownload
 
 internal data class PrivateTask(val id: String, val url: String)
 
@@ -65,6 +71,18 @@ internal class PrivateQueue(private val context: android.content.Context) {
     fun remove(task: PrivateTask) {
         tasks = tasks - task
         failed = failed - task
+    }
+
+    fun addAll(batch: List<PrivateTask>) {
+        if (batch.isEmpty()) return
+        val incoming = batch.toSet()
+        add(batch.first())
+        if (tasks.isEmpty()) {
+            failed = failed + incoming
+            return
+        }
+        failed = failed - incoming
+        tasks = (tasks + incoming).distinct()
     }
 
     fun add(task: PrivateTask, first: Boolean = false) {
@@ -89,7 +107,9 @@ internal class PrivateQueue(private val context: android.content.Context) {
     suspend fun process(library: PrivateLibrary, task: PrivateTask) {
         progress = 0
         try {
-            while (paused)delay(200)
+            while (paused) {
+                delay(200)
+            }
             withContext(Dispatchers.IO) {
                 val entry = library.snapshot().books.single { it.id == task.id && it.pending == null && !it.archived }
                 val part = entry.manga.chapters.single { it.url == task.url }
@@ -97,7 +117,9 @@ internal class PrivateQueue(private val context: android.content.Context) {
                     library.download(entry, part) { value ->
                         withContext(Dispatchers.Main) {
                             progress = value
-                            while (paused)delay(200)
+                            while (paused) {
+                                delay(200)
+                            }
                         }
                     }
                 }
@@ -165,25 +187,9 @@ internal fun PrivateDetails(
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             if (selected.isNotEmpty()) {
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    TextButton(onClick = { selected = emptySet() }) { Text("Cancel (${selected.size})") }
-                    for (action in listOf("Read", "Unread", "Bookmark", "Unbookmark", "Download", "Delete")) {
-                        TextButton(onClick = {
-                            when (action) {
-                                "Download" -> selected.forEach {
-                                    if (it !in book.pages) queue.add(PrivateTask(book.id, it))
-                                }
-                                "Delete" -> deleting = selected.intersect(book.pages.keys)
-                                else -> change(selected, action)
-                            }
-                            selected = emptySet()
-                        }) { Text(if (action == "Delete") "Delete downloads" else action) }
-                    }
-                }
-            }
-            if (selected.isNotEmpty()) {
                 val ids = parts.map { it.url }.toSet()
                 Row {
+                    TextButton(onClick = { selected = emptySet() }) { Text("×  ${selected.size}") }
                     TextButton(onClick = { selected = ids }) { Text("Select all") }
                     TextButton(onClick = { selected = ids - selected }) { Text("Invert") }
                 }
@@ -250,11 +256,11 @@ internal fun PrivateDetails(
                         downloadIndicatorEnabled = true,
                         downloadStateProvider = {
                             when {
-                                part.url in book.pages -> Download.State.DOWNLOADED
-                                task == queue.tasks.firstOrNull() && !queue.paused -> Download.State.DOWNLOADING
-                                task in queue.tasks -> Download.State.QUEUE
-                                task in queue.failed -> Download.State.ERROR
-                                else -> Download.State.NOT_DOWNLOADED
+                                part.url in book.pages -> ChapterDownload.State.DOWNLOADED
+                                task == queue.tasks.firstOrNull() && !queue.paused -> ChapterDownload.State.DOWNLOADING
+                                task in queue.tasks -> ChapterDownload.State.QUEUE
+                                task in queue.failed -> ChapterDownload.State.ERROR
+                                else -> ChapterDownload.State.NOT_DOWNLOADED
                             }
                         },
                         downloadProgressProvider = { if (task == queue.tasks.firstOrNull()) queue.progress else 0 },
@@ -279,6 +285,28 @@ internal fun PrivateDetails(
                             if (selected.isEmpty()) change(setOf(part.url), label)
                         },
                     )
+                }
+            }
+        }
+        if (selected.isNotEmpty()) {
+            androidx.compose.material3.BottomAppBar(Modifier.align(Alignment.BottomCenter)) {
+                val actions = listOf(
+                    "Bookmark" to MaterialSymbols.Rounded.BookmarkAdd,
+                    "Unbookmark" to MaterialSymbols.Rounded.BookmarkRemove,
+                    "Read" to MaterialSymbols.Rounded.Check,
+                    "Unread" to MaterialSymbols.Rounded.RemoveDone,
+                    "Download" to MaterialSymbols.Rounded.Download,
+                    "Delete" to MaterialSymbols.Rounded.Delete,
+                )
+                for ((action, icon) in actions) {
+                    IconButton(onClick = {
+                        when (action) {
+                            "Download" -> queue.addAll((selected - book.pages.keys).map { PrivateTask(book.id, it) })
+                            "Delete" -> deleting = selected.intersect(book.pages.keys)
+                            else -> change(selected, action)
+                        }
+                        selected = emptySet()
+                    }) { Icon(icon, action) }
                 }
             }
         }

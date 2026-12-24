@@ -41,7 +41,6 @@ import eu.kanade.tachiyomi.source.online.HttpSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -50,6 +49,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import mihon.app.di.appGraph
 import mihon.feature.migration.list.search.SmartSourceSearchEngine
 import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.DragHandle
 import mihon.icons.materialsymbols.rounded.MoreVert
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
@@ -111,22 +111,24 @@ private suspend fun suggest(book: PrivateBook, sources: List<HttpSource>, plan: 
                 }
                 results.maxByOrNull { matcher.titleScore(title, it.item.title) }
             }
-        }.awaitAll()
-        for (hit in hits.filterNotNull()) {
+        }
+        for (request in hits) {
+            val hit = request.await() ?: continue
             val rank = matcher.titleScore(title, hit.item.title)
             if (rank < 0.65) continue
             if (plan.highest) {
                 val candidate = hit.inspect()
                 if (best == null || (candidate.latest ?: -1f) > (best?.latest ?: -1f)) best = candidate
             } else if (rank >= 0.85) {
-                return@coroutineScope hit.inspect()
+                hits.forEach { it.cancel() }
+                return@coroutineScope hit
             } else if (rank > score) {
                 best = hit
                 score = rank
             }
         }
     }
-    if (plan.highest) best else best?.inspect()
+    best
 }
 
 @Composable
@@ -169,7 +171,7 @@ private fun Sources(
                         })
                         Text(host.name, Modifier.weight(1f))
                         Text(host.lang.uppercase())
-                        Text("☰", Modifier.draggableHandle().padding(16.dp))
+                        Icon(MaterialSymbols.Rounded.DragHandle, "Reorder", Modifier.draggableHandle().padding(16.dp))
                     }
                 }
             }
@@ -317,7 +319,14 @@ internal fun PrivateMigration(
             val id = book.id
             if (id in choices || id in ignored) continue
             statuses[id] = "Searching…"
-            val pick = withContext(Dispatchers.Default) { suggest(book, sources, plan) }
+            val pick = withContext(Dispatchers.Default) {
+                val result = if (plan.highest || plan.advanced) {
+                    suggest(book, sources, plan)
+                } else {
+                    withTimeoutOrNull(15000L) { suggest(book, sources, plan) }
+                }
+                if (plan.newer && result?.latest == null) result?.inspect() else result
+            }
             if (id !in choices && id !in ignored) {
                 if (pick != null) choices[id] = pick
                 statuses[id] = if (pick == null) "No match" else ""
@@ -416,7 +425,16 @@ internal fun PrivateMigration(
                 }, enabled = !busy && ready.isNotEmpty()) { Text("Migrate all") }
             }
         }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (busy || (stage == 2 && current == null && statuses.values.any { it == "Searching…" })) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        if (stage == 2 && current == null && shown.isEmpty()) {
+            TextButton(onClick = {
+                plan.matched = false
+                plan.newer = false
+                ignored.clear()
+            }) { Text("Show all titles") }
+        }
         when {
             stage == 0 -> Sources(available) { picked ->
                 sources = picked
