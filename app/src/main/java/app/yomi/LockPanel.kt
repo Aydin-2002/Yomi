@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
@@ -130,9 +131,16 @@ internal fun LockPanel(
                 Modifier.widthIn(max = 400.dp).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                val align = if (active == LockKind.PATTERN && step != Step.CHOOSE) {
+                    TextAlign.Center
+                } else {
+                    TextAlign.Start
+                }
                 Text(
                     if (recovery) "Private library master lock" else "Yomi app lock",
                     color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = align,
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
@@ -146,6 +154,8 @@ internal fun LockPanel(
                         Step.NEW -> "Set your ${active.label}"
                         Step.REPEAT -> "Confirm your ${active.label}"
                     },
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = align,
                     style = MaterialTheme.typography.headlineSmall,
                 )
                 if (scan) {
@@ -170,6 +180,8 @@ internal fun LockPanel(
                                 LockKind.PIN -> "Use at least six digits."
                                 LockKind.PASSWORD -> "Use at least $minimum characters."
                             },
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = align,
                         )
                     }
                     key(step) {

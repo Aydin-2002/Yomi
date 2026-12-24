@@ -80,6 +80,31 @@ fun MangaCompactGridItem(
     coverBadgeStart: @Composable (RowScope.() -> Unit)? = null,
     coverBadgeEnd: @Composable (RowScope.() -> Unit)? = null,
 ) {
+    MangaCompactGridItemContent(
+        cover = { modifier -> MangaCover.Book(modifier = modifier, data = coverData) },
+        onClick = onClick,
+        onLongClick = onLongClick,
+        isSelected = isSelected,
+        title = title,
+        onClickContinueReading = onClickContinueReading,
+        coverAlpha = coverAlpha,
+        coverBadgeStart = coverBadgeStart,
+        coverBadgeEnd = coverBadgeEnd,
+    )
+}
+
+@Composable
+internal fun MangaCompactGridItemContent(
+    cover: @Composable (Modifier) -> Unit,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    isSelected: Boolean = false,
+    title: String? = null,
+    onClickContinueReading: (() -> Unit)? = null,
+    coverAlpha: Float = 1f,
+    coverBadgeStart: @Composable (RowScope.() -> Unit)? = null,
+    coverBadgeEnd: @Composable (RowScope.() -> Unit)? = null,
+) {
     GridItemSelectable(
         isSelected = isSelected,
         onClick = onClick,
@@ -87,11 +112,10 @@ fun MangaCompactGridItem(
     ) {
         MangaGridCover(
             cover = {
-                MangaCover.Book(
-                    modifier = Modifier
+                cover(
+                    Modifier
                         .fillMaxWidth()
                         .alpha(if (isSelected) GRID_SELECTED_COVER_ALPHA else coverAlpha),
-                    data = coverData,
                 )
             },
             badgesStart = coverBadgeStart,
@@ -186,6 +210,33 @@ fun MangaComfortableGridItem(
     coverBadgeEnd: (@Composable RowScope.() -> Unit)? = null,
     onClickContinueReading: (() -> Unit)? = null,
 ) {
+    MangaComfortableGridItemContent(
+        cover = { modifier -> MangaCover.Book(modifier = modifier, data = coverData) },
+        title = title,
+        onClick = onClick,
+        onLongClick = onLongClick,
+        isSelected = isSelected,
+        titleMaxLines = titleMaxLines,
+        coverAlpha = coverAlpha,
+        coverBadgeStart = coverBadgeStart,
+        coverBadgeEnd = coverBadgeEnd,
+        onClickContinueReading = onClickContinueReading,
+    )
+}
+
+@Composable
+internal fun MangaComfortableGridItemContent(
+    cover: @Composable (Modifier) -> Unit,
+    title: String,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    isSelected: Boolean = false,
+    titleMaxLines: Int = 2,
+    coverAlpha: Float = 1f,
+    coverBadgeStart: (@Composable RowScope.() -> Unit)? = null,
+    coverBadgeEnd: (@Composable RowScope.() -> Unit)? = null,
+    onClickContinueReading: (() -> Unit)? = null,
+) {
     GridItemSelectable(
         isSelected = isSelected,
         onClick = onClick,
@@ -194,11 +245,10 @@ fun MangaComfortableGridItem(
         Column {
             MangaGridCover(
                 cover = {
-                    MangaCover.Book(
-                        modifier = Modifier
+                    cover(
+                        Modifier
                             .fillMaxWidth()
                             .alpha(if (isSelected) GRID_SELECTED_COVER_ALPHA else coverAlpha),
-                        data = coverData,
                     )
                 },
                 badgesStart = coverBadgeStart,
@@ -339,6 +389,29 @@ fun MangaListItem(
     coverAlpha: Float = 1f,
     onClickContinueReading: (() -> Unit)? = null,
 ) {
+    MangaListItemContent(
+        cover = { modifier -> MangaCover.Square(modifier = modifier, data = coverData) },
+        title = title,
+        onClick = onClick,
+        onLongClick = onLongClick,
+        badge = badge,
+        isSelected = isSelected,
+        coverAlpha = coverAlpha,
+        onClickContinueReading = onClickContinueReading,
+    )
+}
+
+@Composable
+internal fun MangaListItemContent(
+    cover: @Composable (Modifier) -> Unit,
+    title: String,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    badge: @Composable (RowScope.() -> Unit),
+    isSelected: Boolean = false,
+    coverAlpha: Float = 1f,
+    onClickContinueReading: (() -> Unit)? = null,
+) {
     Row(
         modifier = Modifier
             .selectedBackground(isSelected)
@@ -350,11 +423,10 @@ fun MangaListItem(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MangaCover.Square(
-            modifier = Modifier
+        cover(
+            Modifier
                 .fillMaxHeight()
                 .alpha(coverAlpha),
-            data = coverData,
         )
         Text(
             text = title,

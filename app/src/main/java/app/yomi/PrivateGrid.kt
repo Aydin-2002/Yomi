@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,7 +42,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import eu.kanade.presentation.library.components.CommonMangaItemDefaults
+import eu.kanade.presentation.library.components.DownloadsBadge
+import eu.kanade.presentation.library.components.LanguageBadge
+import eu.kanade.presentation.library.components.MangaComfortableGridItemContent
 import eu.kanade.presentation.library.components.MangaCompactGridItem
+import eu.kanade.presentation.library.components.MangaCompactGridItemContent
+import eu.kanade.presentation.library.components.MangaListItemContent
+import eu.kanade.presentation.library.components.UnreadBadge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -50,6 +58,7 @@ import mihon.icons.materialsymbols.rounded.CollectionsBookmark
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.manga.model.MangaCover
+import tachiyomi.presentation.core.components.Badge
 import tachiyomi.presentation.core.components.material.PullRefresh
 
 internal data class PublicShelf(val books: List<LibraryManga>, val categories: List<Category>)
@@ -86,6 +95,78 @@ internal fun PrivateCover(library: PrivateLibrary, book: PrivateBook, modifier: 
         } else {
             Image(image.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }
+    }
+}
+
+@Composable
+private fun PrivateLibraryItem(
+    library: PrivateLibrary,
+    book: PrivateBook,
+    options: PrivateOptions,
+    selected: Boolean,
+    picking: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onResume: () -> Unit,
+) {
+    val unread = remember(book.manga.chapters) { book.manga.chapters.count { !it.read }.toLong() }
+    val overlays = options.overlays
+    val resume = onResume.takeIf {
+        !picking && book.pending == null && unread > 0 && "Continue reading button" in overlays
+    }
+    val cover: @Composable (Modifier) -> Unit = { modifier ->
+        // Keep private covers out of the ordinary image loader and its disk cache.
+        PrivateCover(library, book, if (options.mode == 3) modifier.size(40.dp) else modifier)
+    }
+    val counters: @Composable RowScope.() -> Unit = {
+        when {
+            book.pending != null -> Badge(text = "Retry move")
+            book.failed -> Badge(text = "Update failed")
+            else -> {
+                if ("Downloaded chapters" in overlays) DownloadsBadge(book.pages.size)
+                if ("Unread chapters" in overlays) UnreadBadge(unread)
+            }
+        }
+    }
+    val language: @Composable RowScope.() -> Unit = {
+        LanguageBadge(
+            isLocal = book.manga.source == 0L && "Local source" in overlays,
+            sourceLanguage = if ("Language" in overlays) book.language else "",
+        )
+    }
+    when (options.mode) {
+        1 -> MangaComfortableGridItemContent(
+            cover = cover,
+            title = book.manga.title,
+            onClick = onClick,
+            onLongClick = onLongClick,
+            isSelected = selected,
+            coverBadgeStart = counters,
+            coverBadgeEnd = language,
+            onClickContinueReading = resume,
+        )
+        3 -> MangaListItemContent(
+            cover = cover,
+            title = book.manga.title,
+            onClick = onClick,
+            onLongClick = onLongClick,
+            isSelected = selected,
+            badge = {
+                counters()
+                language()
+            },
+            onClickContinueReading = resume,
+        )
+        else -> MangaCompactGridItemContent(
+            cover = cover,
+            title = book.manga.title.takeIf { options.mode == 0 },
+            onClick = onClick,
+            onLongClick = onLongClick,
+            isSelected = selected,
+            coverBadgeStart = counters,
+            coverBadgeEnd = language,
+            onClickContinueReading = resume,
+        )
     }
 }
 
@@ -177,9 +258,9 @@ internal fun PrivateGrid(
                     GridCells.Fixed(if (options.mode == 3) 1 else options.columns)
                 },
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(8.dp),
+                verticalArrangement = Arrangement.spacedBy(CommonMangaItemDefaults.GridVerticalSpacer),
+                horizontalArrangement = Arrangement.spacedBy(CommonMangaItemDefaults.GridHorizontalSpacer),
             ) {
                 items(count, key = { if (public == null) books[it].id else regular[it].id.toString() }) { i ->
                     if (public != null) {
@@ -202,99 +283,16 @@ internal fun PrivateGrid(
                         )
                     } else {
                         val book = books[i]
-                        val selected = book.id in selection
-                        val border = if (selected) {
-                            Modifier.background(
-                                MaterialTheme.colorScheme.primaryContainer,
-                                MaterialTheme.shapes.extraSmall,
-                            )
-                                .border(3.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.extraSmall)
-                        } else {
-                            Modifier
-                        }
-                        if (options.mode == 3) {
-                            Row(
-                                border.fillMaxWidth().combinedClickable(
-                                    onClick = { if (selection.isEmpty()) open(book.id) else toggle(book.id) },
-                                    onLongClick = { toggle(book.id) },
-                                ).padding(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                PrivateCover(library, book, Modifier.width(52.dp))
-                                Column(Modifier.padding(start = 12.dp)) {
-                                    Text(book.manga.title, style = MaterialTheme.typography.titleMedium)
-                                    val unread = book.manga.chapters.count { !it.read }
-                                    Text("$unread unread · ${book.pages.size} downloaded")
-                                    if (book.pending != null) Text("Retry move")
-                                    if (book.failed) Text("Update failed")
-                                }
-                            }
-                            return@items
-                        }
-                        Column(
-                            border.combinedClickable(
-                                onClick = { if (selection.isEmpty()) open(book.id) else toggle(book.id) },
-                                onLongClick = { toggle(book.id) },
-                            ).padding(if (selected) 4.dp else 0.dp),
-                        ) {
-                            Box {
-                                PrivateCover(library, book, Modifier.fillMaxWidth())
-                                if (options.mode == 0) {
-                                    val gradient = Brush.verticalGradient(listOf(Color.Transparent, Color.Black))
-                                    Text(
-                                        book.manga.title,
-                                        Modifier.align(Alignment.BottomStart).fillMaxWidth().background(gradient)
-                                            .padding(start = 6.dp, end = 6.dp, top = 24.dp, bottom = 6.dp),
-                                        color = Color.White,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 3,
-                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    )
-                                }
-                                val badge = when {
-                                    selected -> "✓"
-                                    book.pending != null -> "Retry move"
-                                    book.failed -> "Update failed"
-                                    else -> listOfNotNull(
-                                        book.pages.size.takeIf {
-                                            it > 0 && "Downloaded chapters" in options.overlays
-                                        }?.let { "↓ $it" },
-                                        book.manga.chapters.count { !it.read }.takeIf {
-                                            it > 0 &&
-                                                "Unread chapters" in options.overlays
-                                        }?.toString(),
-                                        "Local".takeIf {
-                                            book.manga.source == 0L && "Local source" in options.overlays
-                                        },
-                                        book.language.takeIf { it.isNotBlank() && "Language" in options.overlays },
-                                    ).joinToString(" ").ifEmpty { null }
-                                }
-                                if (badge != null) {
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.primary,
-                                        shape = MaterialTheme.shapes.extraSmall,
-                                    ) {
-                                        Text(badge, Modifier.padding(4.dp), style = MaterialTheme.typography.labelSmall)
-                                    }
-                                }
-                                if ("Continue reading button" in options.overlays && selection.isEmpty() &&
-                                    book.pending == null
-                                ) {
-                                    androidx.compose.material3.FilledIconButton(
-                                        onClick = { resume(book) },
-                                        modifier = Modifier.align(Alignment.BottomEnd).size(36.dp),
-                                    ) { Text("▶") }
-                                }
-                            }
-                            if (options.mode == 1) {
-                                Text(
-                                    book.manga.title,
-                                    Modifier.padding(4.dp),
-                                    maxLines = 2,
-                                    style = MaterialTheme.typography.labelMedium,
-                                )
-                            }
-                        }
+                        PrivateLibraryItem(
+                            library = library,
+                            book = book,
+                            options = options,
+                            selected = book.id in selection,
+                            picking = selection.isNotEmpty(),
+                            onClick = { if (selection.isEmpty()) open(book.id) else toggle(book.id) },
+                            onLongClick = { toggle(book.id) },
+                            onResume = { resume(book) },
+                        )
                     }
                 }
             }
