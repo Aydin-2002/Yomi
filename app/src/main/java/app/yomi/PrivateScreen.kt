@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -39,7 +37,6 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import eu.kanade.tachiyomi.source.model.SManga
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -96,8 +93,7 @@ private fun PrivateContents(close: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var refreshId by remember { mutableIntStateOf(0) }
-    var targets by remember { mutableStateOf<List<Pair<Long, String>>?>(null) }
-    var matches by remember { mutableStateOf<List<Pair<Long, SManga>>?>(null) }
+    var migration by remember { mutableStateOf(emptyList<PrivateBook>()) }
     val book = shelf.books.find { it.id == selected }
 
     fun reload() {
@@ -145,8 +141,6 @@ private fun PrivateContents(close: () -> Unit) {
                 chapter = null
                 reload()
             }
-            matches != null -> matches = null
-            targets != null -> targets = null
             public != null -> public = null
             selected != null -> selected = null
             screen == PRIVATE_QUEUE || screen == PRIVATE_CATEGORIES -> screen = PRIVATE_MORE
@@ -167,6 +161,17 @@ private fun PrivateContents(close: () -> Unit) {
     }
 
     BackHandler { back() }
+    if (migration.isNotEmpty()) {
+        Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+            PrivateMigration(library, migration) {
+                migration = emptyList()
+                selection = emptySet()
+                selected = null
+                reload()
+            }
+        }
+        return
+    }
     val part = chapter
     if (book != null && part != null) {
         PrivateReader(library, book, part, ::back)
@@ -240,7 +245,6 @@ private fun PrivateContents(close: () -> Unit) {
     val title = when {
         selection.isNotEmpty() -> selection.size.toString()
         public != null -> IMPORT
-        matches != null || targets != null -> "Migrate"
         book != null -> book.manga.title
         else -> screen
     }
@@ -256,26 +260,22 @@ private fun PrivateContents(close: () -> Unit) {
                     TextButton(onClick = { dialog = IMPORT }) { Text("Move") }
                 }
                 selection.isNotEmpty() -> {
+                    TextButton(onClick = {
+                        guard(selection) { migration = shelf.books.filter { it.id in selection } }
+                    }) { Text("Migrate") }
                     IconButton(onClick = { dialog = ASSIGN }) { Icon(MaterialSymbols.Rounded.Folder, ASSIGN) }
                     IconButton(onClick = { guard(selection) { dialog = REMOVE } }) {
                         Icon(MaterialSymbols.Rounded.Delete, REMOVE)
                     }
                 }
-                book != null && book.pending == null && targets == null -> Box {
+                book != null && book.pending == null -> Box {
                     IconButton(onClick = { menu = true }) { Icon(MaterialSymbols.Rounded.MoreVert, "More") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(
                             text = { Text("Migrate") },
                             onClick = {
                                 menu = false
-                                guard(setOf(book.id)) {
-                                    run {
-                                        val list = graph.sourceManager.getOnlineSources().map {
-                                            it.id to "${it.name} (${it.lang})"
-                                        }.sortedBy { it.second.lowercase() }
-                                        withContext(Dispatchers.Main) { targets = list }
-                                    }
-                                }
+                                guard(setOf(book.id)) { migration = listOf(book) }
                             },
                         )
                     }
@@ -367,45 +367,6 @@ private fun PrivateContents(close: () -> Unit) {
                 book.pending != null -> {
                     Text("Move incomplete. The ordinary copy may still be visible.", Modifier.padding(16.dp))
                     TextButton(onClick = { run { library.retryMove(book.id) } }) { Text("Retry move") }
-                }
-                matches != null -> LazyColumn {
-                    item {
-                        Text(
-                            if (matches.isNullOrEmpty()) {
-                                "No matches"
-                            } else {
-                                "Choose a replacement. Progress is matched by chapter number."
-                            },
-                            Modifier.padding(16.dp),
-                        )
-                    }
-                    items(matches.orEmpty()) { match ->
-                        TextButton(onClick = {
-                            matches = null
-                            targets = null
-                            run {
-                                library.edit { old ->
-                                    check(
-                                        old.books.none {
-                                            it.manga.source == match.first && it.manga.url == match.second.url
-                                        },
-                                    )
-                                    old.replace(library.refresh(old.books.single { it.id == book.id }, match))
-                                }
-                            }
-                        }) { Text(match.second.title) }
-                    }
-                }
-                targets != null -> LazyColumn {
-                    items(targets.orEmpty()) { target ->
-                        TextButton(onClick = {
-                            run {
-                                val source = checkNotNull(graph.sourceManager.get(target.first))
-                                val results = source.getSearchManga(1, book.manga.title, source.getFilterList())
-                                withContext(Dispatchers.Main) { matches = results.mangas.map { target.first to it } }
-                            }
-                        }) { Text(target.second) }
-                    }
                 }
                 else -> PrivateDetails(
                     library,
