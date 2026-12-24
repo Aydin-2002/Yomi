@@ -149,9 +149,12 @@ internal object Access {
             LockPanel(
                 action = action,
                 existing = current,
+                activity = activity,
+                pinLength = p.getInt("$key.pinLength", 0),
                 cancel = { if (unlock) activity.finishAffinity() else dialog.dismiss() },
                 scanSuccess = {
-                    if (unlock && canScan(activity) && dialog.window?.decorView?.hasWindowFocus() == true) complete()
+                    val started = androidx.lifecycle.Lifecycle.State.STARTED
+                    if (unlock && canScan(activity) && activity.lifecycle.currentState.isAtLeast(started)) complete()
                 },
                 submit = { old, kind, value ->
                     if (SystemClock.elapsedRealtime() < waitUntil) {
@@ -163,12 +166,14 @@ internal object Access {
                                 val edit = p.edit()
                                 when (action) {
                                     LockAction.UNLOCK -> {
+                                        if (current == LockKind.PIN) edit.putInt("$key.pinLength", old.length)
                                         edit.putLong("verified", SystemClock.elapsedRealtime())
                                         edit.putInt("boot", boot(activity))
                                     }
                                     LockAction.DISABLE, LockAction.DEVICE -> {
                                         edit.remove(PIN).remove("$PIN.salt").remove("$PIN.kind")
                                         edit.remove("verified").remove("boot").remove("finger")
+                                        edit.remove("$key.pinLength")
                                     }
                                     LockAction.FINGERPRINT -> {
                                         edit.putBoolean("finger", !fingerprint(activity))
@@ -182,6 +187,7 @@ internal object Access {
                                         )
                                         edit.putString("$key.salt", encoded)
                                         edit.putString("$key.kind", kind.name)
+                                        edit.putInt("$key.pinLength", if (kind == LockKind.PIN) value.length else 0)
                                         edit.putString(key, VaultCrypto.token(key, derive(value, salt)))
                                         if (key == RECOVERY) {
                                             require(pattern.matches(Regex("[1-5]{4,16}")))

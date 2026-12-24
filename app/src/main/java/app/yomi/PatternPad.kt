@@ -34,7 +34,7 @@ private fun center(index: Int, side: Float) =
     Offset((index.mod(3) + 0.5f) * side / 3f, (index / 3 + 0.5f) * side / 3f)
 
 @Composable
-internal fun PatternPad(value: String, busy: Boolean, change: (String) -> Unit) {
+internal fun PatternPad(value: String, busy: Boolean, finished: () -> Unit, change: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
     var end by remember { mutableStateOf<Offset?>(null) }
     Canvas(
@@ -62,7 +62,10 @@ internal fun PatternPad(value: String, busy: Boolean, change: (String) -> Unit) 
                     val move = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                     move.consume()
                     hit(move.position)
-                    if (!move.pressed) break
+                    if (!move.pressed) {
+                        if (path.isNotEmpty()) finished()
+                        break
+                    }
                 }
                 end = null
             }

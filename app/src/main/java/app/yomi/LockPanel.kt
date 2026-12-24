@@ -42,6 +42,8 @@ private enum class Step { CURRENT, CHOOSE, NEW, REPEAT }
 internal fun LockPanel(
     action: LockAction,
     existing: LockKind?,
+    activity: androidx.fragment.app.FragmentActivity,
+    pinLength: Int,
     cancel: () -> Unit,
     scanSuccess: () -> Unit,
     submit: suspend (String, LockKind, String) -> String?,
@@ -66,15 +68,18 @@ internal fun LockPanel(
         LockKind.PASSWORD -> if (recovery) 8 else 6
     }
     val scan = remember { unlock && Access.canScan(context) && Fingerprints.available(context) }
-    var hint by remember { mutableStateOf("Touch the fingerprint sensor or enter your lock below.") }
+    var attempt by remember { mutableStateOf(0) }
+    var hint by remember { mutableStateOf("Use biometrics or enter your Yomi lock.") }
+    val auto = unlock && (active == LockKind.PATTERN || (active == LockKind.PIN && pinLength > 0))
     if (scan && !busy) {
-        DisposableEffect(Unit) {
-            val stop = Fingerprints.listen(context, scanSuccess) { hint = it }
+        DisposableEffect(attempt) {
+            val stop = Fingerprints.listen(activity, scanSuccess) { hint = it }
             onDispose { stop() }
         }
     }
 
     fun next() {
+        if (busy || (step != Step.CHOOSE && value.isEmpty())) return
         error = ""
         when {
             step == Step.CURRENT && setup -> {
@@ -135,7 +140,10 @@ internal fun LockPanel(
                     },
                     style = MaterialTheme.typography.headlineSmall,
                 )
-                if (scan) Text(hint)
+                if (scan) {
+                    Text(hint)
+                    TextButton(onClick = { attempt++ }, enabled = !busy) { Text("Use biometrics") }
+                }
                 if (step == Step.CHOOSE) {
                     for (item in LockKind.entries) {
                         Row(
@@ -158,20 +166,29 @@ internal fun LockPanel(
                     }
                     key(step) {
                         if (active == LockKind.PATTERN) {
-                            PatternPad(value, busy) { value = it }
+                            PatternPad(value, busy, { if (auto) next() }) { value = it }
                         } else {
                             val pin = active == LockKind.PIN
                             OutlinedTextField(
                                 value = value,
                                 onValueChange = { input ->
-                                    if (!pin || input.all { it in '0'..'9' }) value = input
+                                    if (!pin || input.all { it in '0'..'9' }) {
+                                        value = input
+                                        if (auto && input.length == pinLength) next()
+                                    }
                                 },
                                 label = { Text(active.label) },
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
                                 enabled = !busy,
                                 visualTransformation = PasswordVisualTransformation(),
+                                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                                    onDone = {
+                                        if (!auto && (step != Step.NEW || value.trim().length >= minimum)) next()
+                                    },
+                                ),
                                 keyboardOptions = KeyboardOptions(
+                                    imeAction = androidx.compose.ui.text.input.ImeAction.Done,
                                     keyboardType = if (pin) KeyboardType.NumberPassword else KeyboardType.Password,
                                 ),
                             )
@@ -181,23 +198,25 @@ internal fun LockPanel(
                 if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = cancel, enabled = !busy) { Text(if (unlock) "Exit" else "Cancel") }
-                    Button(
-                        onClick = ::next,
-                        enabled = !busy && when (step) {
-                            Step.CHOOSE -> true
-                            Step.NEW -> value.trim().length >= minimum
-                            else -> value.isNotEmpty()
-                        },
-                    ) {
-                        Text(
-                            when {
-                                busy -> "Checking…"
-                                unlock -> "Unlock"
-                                step == Step.REPEAT -> "Save"
-                                !setup -> "Confirm"
-                                else -> "Next"
+                    if (!auto) {
+                        Button(
+                            onClick = ::next,
+                            enabled = !busy && when (step) {
+                                Step.CHOOSE -> true
+                                Step.NEW -> value.trim().length >= minimum
+                                else -> value.isNotEmpty()
                             },
-                        )
+                        ) {
+                            Text(
+                                when {
+                                    busy -> "Checking…"
+                                    unlock -> "Unlock"
+                                    step == Step.REPEAT -> "Save"
+                                    !setup -> "Confirm"
+                                    else -> "Next"
+                                },
+                            )
+                        }
                     }
                 }
             }

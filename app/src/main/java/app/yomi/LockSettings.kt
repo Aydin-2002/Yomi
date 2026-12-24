@@ -59,17 +59,26 @@ internal fun LockSettings(prefs: SecurityPreferences) {
                 }
             }
         }
+        if (device && !custom) {
+            SwitchPreferenceWidget(
+                title = "Use biometrics",
+                subtitle = "Allow biometric methods enabled on this device.",
+                checked = DeviceLock.biometrics(activity),
+            ) { enabled ->
+                confirm { DeviceLock.setBiometrics(activity, enabled) }
+            }
+        }
         if (custom) {
             TextPreferenceWidget(
                 title = "Change custom lock",
                 onPreferenceClick = { Access.show(activity, LockAction.SET) },
             )
             SwitchPreferenceWidget(
-                title = "Unlock with fingerprint",
+                title = "Use biometrics",
                 subtitle = if (Fingerprints.available(activity)) {
                     "Requires your custom lock after restart and every 24 hours."
                 } else {
-                    "No compatible enrolled fingerprint detected."
+                    "No supported biometrics enrolled."
                 },
                 checked = fingerprint,
             ) {

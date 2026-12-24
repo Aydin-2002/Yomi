@@ -14,6 +14,15 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
 internal object DeviceLock {
+    fun biometrics(context: Context) =
+        context.getSharedPreferences("yomi.access", Context.MODE_PRIVATE).getBoolean("deviceBio", true)
+
+    fun setBiometrics(context: Context, enabled: Boolean) {
+        context.getSharedPreferences("yomi.access", Context.MODE_PRIVATE)
+            .edit().putBoolean("deviceBio", enabled).apply()
+        Access.revision.intValue++
+    }
+
     fun supported(context: Context) =
         context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
 
