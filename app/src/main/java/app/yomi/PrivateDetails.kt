@@ -42,7 +42,13 @@ import tachiyomi.domain.library.service.LibraryPreferences
 
 internal data class PrivateTask(val id: String, val url: String)
 
-internal class PrivateQueue {
+internal class PrivateQueue(private val context: android.content.Context) {
+    companion object {
+        private var instance: PrivateQueue? = null
+        fun get(context: android.content.Context): PrivateQueue =
+            instance ?: PrivateQueue(context.applicationContext).also { instance = it }
+    }
+    var revision by mutableIntStateOf(0)
     var tasks by mutableStateOf(emptyList<PrivateTask>())
     var paused by mutableStateOf(false)
     var progress by mutableIntStateOf(0)
@@ -55,6 +61,15 @@ internal class PrivateQueue {
 
     fun add(task: PrivateTask, first: Boolean = false) {
         failed = failed - task
+        if (tasks.isEmpty()) {
+            try {
+                val intent = android.content.Intent(context, ShelfDownloadService::class.java)
+                androidx.core.content.ContextCompat.startForegroundService(context, intent)
+            } catch (_: Exception) {
+                failed = failed + task
+                return
+            }
+        }
         if (first) {
             tasks = listOf(task) + (tasks - task)
             paused = false
@@ -63,32 +78,29 @@ internal class PrivateQueue {
         }
     }
 
-    @Composable
-    fun Process(library: PrivateLibrary, shelf: Shelf, updated: () -> Unit) {
-        val task = tasks.firstOrNull()
-        LaunchedEffect(task) {
-            progress = 0
-            if (task == null) return@LaunchedEffect
-            try {
-                while (paused) delay(200)
-                val entry = shelf.books.single { it.id == task.id && it.pending == null && !it.archived }
+    suspend fun process(library: PrivateLibrary, task: PrivateTask) {
+        progress = 0
+        try {
+            while (paused)delay(200)
+            withContext(Dispatchers.IO) {
+                val entry = library.snapshot().books.single { it.id == task.id && it.pending == null && !it.archived }
                 val part = entry.manga.chapters.single { it.url == task.url }
-                withContext(Dispatchers.IO) {
+                if (part.url !in entry.pages) {
                     library.download(entry, part) { value ->
                         withContext(Dispatchers.Main) {
                             progress = value
-                            while (paused) delay(200)
+                            while (paused)delay(200)
                         }
                     }
                 }
-                updated()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                failed = failed + task
             }
-            tasks = tasks - task
+            revision++
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed = failed + task
         }
+        tasks = tasks - task
     }
 }
 
@@ -216,9 +228,17 @@ internal fun PrivateDetails(
 
 @Composable
 internal fun QueueList(queue: PrivateQueue, shelf: Shelf, recover: (String) -> Unit) {
+    if (queue.tasks.isEmpty() && queue.failed.isEmpty() && shelf.books.none { it.archived }) {
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("(╬ಠ益ಠ)", style = MaterialTheme.typography.displaySmall)
+                Text("No downloads", Modifier.padding(12.dp))
+            }
+        }
+        return
+    }
     LazyColumn {
         item {
-            Text("Locking the library cancels unfinished downloads.", Modifier.padding(16.dp))
             if (queue.tasks.isNotEmpty()) {
                 TextButton(onClick = { queue.paused = !queue.paused }) {
                     Text(if (queue.paused) "Resume" else "Pause")

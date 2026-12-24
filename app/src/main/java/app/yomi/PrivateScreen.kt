@@ -79,7 +79,7 @@ private fun PrivateContents(close: () -> Unit) {
     val graph = LocalContext.current.appGraph
     val library = remember { graph.privateLibrary }
     val scope = rememberCoroutineScope()
-    val queue = remember { PrivateQueue() }
+    val queue = PrivateQueue.get(LocalContext.current)
     var shelf by remember { mutableStateOf(Shelf()) }
     var selected by remember { mutableStateOf<String?>(null) }
     var chapter by remember { mutableStateOf<String?>(null) }
@@ -100,7 +100,7 @@ private fun PrivateContents(close: () -> Unit) {
         refreshId++
     }
 
-    LaunchedEffect(refreshId) {
+    LaunchedEffect(refreshId, queue.revision) {
         try {
             shelf = withContext(Dispatchers.IO) { if (refreshId == 0) library.load() else library.snapshot() }
         } catch (e: CancellationException) {
@@ -109,7 +109,6 @@ private fun PrivateContents(close: () -> Unit) {
             error = "Could not read the private library. Keep app data and try again."
         }
     }
-    queue.Process(library, shelf, ::reload)
 
     fun run(action: suspend () -> Unit) {
         if (busy) return

@@ -91,7 +91,11 @@ class PrivateLibrary(
         val live = shelf.books.flatMap {
             it.pages.values.flatten() + it.info.values + listOfNotNull(it.customCover, it.cover)
         }.toHashSet()
-        if (index.isFile) dir.listFiles()?.filter { it.name.length == 36 && it.name !in live }?.forEach { it.delete() }
+        if (index.isFile &&
+            !downloading
+        ) {
+            dir.listFiles()?.filter { it.name.length == 36 && it.name !in live }?.forEach { it.delete() }
+        }
         shelf
     }
 
@@ -335,9 +339,10 @@ class PrivateLibrary(
             },
         )
         check(book.pending == null)
+        val targetRoot = if (book.pages.isEmpty()) null else provider.getMangaDir(manga.title, source).getOrThrow()
         for ((url, pages) in book.pages) {
             val chapter = manga.chapters.single { it.url == url }
-            val root = provider.getMangaDir(manga.title, source).getOrThrow()
+            val root = checkNotNull(targetRoot)
             val name = provider.getChapterDirName(chapter.name, chapter.scanlator, chapter.url)
             val original = provider.getValidChapterDirNames(chapter.name, chapter.scanlator, chapter.url)
                 .distinct().mapNotNull { root.findFile(it) }
@@ -382,7 +387,13 @@ class PrivateLibrary(
         root.findFile(staged)?.let { check(it.delete()) }
         val folder = checkNotNull(if (cbz) root.createFile(staged) else root.createDirectory(staged))
         try {
-            val zip = if (cbz) ZipOutputStream(folder.openOutputStream().buffered()) else null
+            val zip = if (cbz) {
+                ZipOutputStream(folder.openOutputStream().buffered(65536)).apply {
+                    setLevel(java.util.zip.Deflater.NO_COMPRESSION)
+                }
+            } else {
+                null
+            }
             zip.use {
                 fun write(filename: String, data: ByteArray) {
                     if (zip == null) {
@@ -524,24 +535,36 @@ class PrivateLibrary(
         chapter: BackupChapter,
         progress: suspend (Int) -> Unit,
     ): Shelf {
-        require(chapter.url !in book.pages)
-        val pages = pageList(book, chapter)
-        val keys = pages.mapIndexed { index, page ->
-            progress(index * 100 / pages.size)
-            currentCoroutineContext().ensureActive()
-            store(fetch(book, page))
+        writer.withLock {
+            check(!downloading)
+            downloading = true
         }
-        currentCoroutineContext().ensureActive()
-        return edit { shelf ->
-            val entry = shelf.books.single { it.id == book.id && !it.archived && it.pending == null }
-            check(entry.manga.source == book.manga.source && entry.manga.url == book.manga.url)
-            check(entry.manga.chapters.any { it.url == chapter.url })
-            shelf.replace(entry.copy(pages = entry.pages + (chapter.url to keys)))
+        try {
+            require(chapter.url !in book.pages)
+            val pages = pageList(book, chapter)
+            require(pages.isNotEmpty())
+            val keys = pages.mapIndexed { index, page ->
+                progress(index * 100 / pages.size)
+                currentCoroutineContext().ensureActive()
+                store(fetch(book, page))
+            }
+            currentCoroutineContext().ensureActive()
+            return edit { shelf ->
+                val entry = shelf.books.single { it.id == book.id && !it.archived && it.pending == null }
+                check(entry.manga.source == book.manga.source && entry.manga.url == book.manga.url)
+                check(entry.manga.chapters.any { it.url == chapter.url })
+                shelf.replace(entry.copy(pages = entry.pages + (chapter.url to keys)))
+            }
+        } finally {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                writer.withLock { downloading = false }
+            }
         }
     }
 
     companion object {
         private val writer = Mutex()
+        private var downloading = false
         private val imageTypes = setOf("jpg", "jpeg", "png", "gif", "webp", "avif", "heic", "bmp", "jxl")
     }
 }
