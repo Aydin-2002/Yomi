@@ -1,5 +1,4 @@
 package app.yomi
-
 import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -10,7 +9,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.viewModelScope
+import eu.kanade.presentation.reader.OrientationSelectDialog
 import eu.kanade.presentation.reader.ReaderContentOverlay
+import eu.kanade.presentation.reader.ReadingModeSelectDialog
 import eu.kanade.presentation.reader.settings.ReaderSettingsDialog
 import eu.kanade.tachiyomi.ui.reader.ReaderViewModel
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
@@ -25,6 +26,7 @@ import tachiyomi.presentation.core.util.collectAsState
 internal fun PrivateSettings(
     book: PrivateBook,
     flags: Int,
+    shortcut: Int,
     prefs: ReaderPreferences,
     change: (Int) -> Unit,
     dismiss: () -> Unit,
@@ -48,6 +50,14 @@ internal fun PrivateSettings(
     }
     DisposableEffect(model) {
         onDispose { model.viewModelScope.cancel() }
+    }
+    if (shortcut == 1) {
+        ReadingModeSelectDialog(onDismissRequest = dismiss, viewModel = model, onChange = {})
+        return
+    }
+    if (shortcut == 2) {
+        OrientationSelectDialog(onDismissRequest = dismiss, viewModel = model, onChange = {})
+        return
     }
     ReaderSettingsDialog(
         onDismissRequest = dismiss,

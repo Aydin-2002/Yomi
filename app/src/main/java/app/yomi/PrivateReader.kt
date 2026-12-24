@@ -1,5 +1,4 @@
 package app.yomi
-
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -53,8 +52,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
+import eu.kanade.presentation.reader.appbars.ReaderAppBars
+import eu.kanade.presentation.reader.components.ChapterNavigatorType
 import eu.kanade.tachiyomi.data.backup.models.BackupHistory
 import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
 import eu.kanade.tachiyomi.ui.reader.viewer.ViewerNavigation.NavigationRegion
@@ -88,6 +90,8 @@ internal fun PrivateReader(
     val prefs = LocalContext.current.appGraph.readerPreferences
     val scope = rememberCoroutineScope()
     var flags by remember { mutableIntStateOf(book.manga.viewer_flags ?: book.manga.viewer) }
+    var shortcut by remember { mutableIntStateOf(0) }
+    var bookmarked by remember { mutableStateOf(chapter.bookmark) }
     var settings by remember { mutableStateOf(false) }
     val defaultMode by prefs.defaultReadingMode.collectAsState()
     val mode = ReadingMode.fromPreference((flags and ReadingMode.MASK).takeIf { it != 0 } ?: defaultMode)
@@ -126,7 +130,7 @@ internal fun PrivateReader(
     var retry by remember { mutableIntStateOf(0) }
     var failedSave by remember { mutableStateOf(false) }
     if (settings) {
-        PrivateSettings(book, flags, prefs, { flags = it }, { settings = false })
+        PrivateSettings(book, flags, shortcut, prefs, { flags = it }, { settings = false })
     }
     var persisted by remember { mutableIntStateOf(flags) }
     LaunchedEffect(flags) {
@@ -374,38 +378,70 @@ internal fun PrivateReader(
                 }
             }
             PrivateDisplay(prefs, flags)
-            if (bars && count > 1) {
-                var drag by remember { mutableStateOf<Float?>(null) }
-                Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-                    Column(Modifier.padding(horizontal = 12.dp)) {
-                        Slider(
-                            value = (drag ?: current.toFloat()).coerceIn(0f, (count - 1).toFloat()),
-                            onValueChange = { drag = it },
-                            valueRange = 0f..(count - 1).toFloat(),
-                            onValueChangeFinished = {
-                                val index = (drag?.toInt() ?: current).coerceIn(0, count - 1)
-                                drag = null
-                                scope.launch {
-                                    if (strip) list.scrollToItem(index) else pager.scrollToPage(index)
+            val vertical by prefs.verticalNavigator.collectAsState()
+            val left by prefs.verticalNavigatorOnLeft.collectAsState()
+            val height by prefs.verticalNavigatorHeight.collectAsState()
+            val navigatorType = when {
+                mode in vertical && left -> ChapterNavigatorType.VERTICAL_LEFT
+                mode in vertical -> ChapterNavigatorType.VERTICAL_RIGHT
+                mode == ReadingMode.RIGHT_TO_LEFT -> ChapterNavigatorType.HORIZONTAL_RTL
+                else -> ChapterNavigatorType.HORIZONTAL_LTR
+            }
+            ReaderAppBars(
+                visible = bars,
+                mangaTitle = book.manga.title, chapterTitle = chapter.name, navigateUp = back, onClickTopAppBar = {
+                    bars =
+                        false
+                },
+                bookmarked = bookmarked, onToggleBookmarked = {
+                    val next = !bookmarked
+                    bookmarked = next
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                library.edit { old ->
+                                    val entry = old.books.single { it.id == book.id }
+                                    entry.manga.chapters.single { it.url == url }.bookmark = next
+                                    old
                                 }
-                            },
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(
-                                enabled = position > 0,
-                                onClick = { jump(ordered[position - 1].url) },
-                            ) { Text("Previous") }
-                            val pageNumber = (drag?.toInt() ?: current) + 1
-                            Text("$pageNumber / $count", Modifier.weight(1f))
-                            TextButton(
-                                enabled = position < ordered.lastIndex,
-                                onClick = { jump(ordered[position + 1].url) },
-                            ) { Text("Next") }
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            bookmarked = !next
+                            failedSave = true
                         }
                     }
-                }
-            }
-            if ((!bars && showNumber) || failedSave || (bars && count == 1)) {
+                },
+                onOpenInWebView = null, onOpenInBrowser = null, onShare = null,
+                chapterNavigatorType = navigatorType, verticalNavigatorHeight = height / 100f,
+                onNextChapter = { ordered.getOrNull(position + 1)?.let { jump(it.url) } },
+                enabledNext = position < ordered.lastIndex,
+                onPreviousChapter = { ordered.getOrNull(position - 1)?.let { jump(it.url) } },
+                enabledPrevious = position > 0,
+                currentPage = current + 1, totalPages = count,
+                onPageIndexChange = { index ->
+                    scope.launch { if (strip) list.scrollToItem(index) else pager.scrollToPage(index) }
+                },
+                onPageIndexChangeFinished = {},
+                readingMode = ReadingMode.fromPreference(flags and ReadingMode.MASK),
+                onClickReadingMode = {
+                    shortcut = 1
+                    settings = true
+                },
+                orientation = ReaderOrientation.fromPreference(flags and ReaderOrientation.MASK),
+                onClickOrientation = {
+                    shortcut = 2
+                    settings = true
+                },
+                cropEnabled = crop,
+                onClickCropBorder = { (if (strip) prefs.cropBordersWebtoon else prefs.cropBorders).set(!crop) },
+                onClickSettings = {
+                    shortcut = 0
+                    settings = true
+                },
+            )
+            if ((!bars && showNumber) || failedSave) {
                 Text(
                     if (failedSave) "Progress could not be saved" else "${current + 1} / $count",
                     Modifier.align(Alignment.BottomCenter).background(Color.Black).padding(10.dp),
@@ -413,12 +449,15 @@ internal fun PrivateReader(
                 )
             }
         }
-        if (bars || error || count == 0) {
+        if (error || count == 0) {
             Surface(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = back) { Icon(MaterialSymbols.AutoMirroredRounded.ArrowBack, "Back") }
                     Text(chapter.name, Modifier.weight(1f), maxLines = 2)
-                    TextButton(onClick = { settings = true }) { Text("Settings") }
+                    TextButton(onClick = {
+                        shortcut = 0
+                        settings = true
+                    }) { Text("Settings") }
                 }
             }
         }
