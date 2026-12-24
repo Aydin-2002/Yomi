@@ -2,6 +2,7 @@
 package eu.kanade.presentation.browse
 
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -80,6 +81,7 @@ fun ExtensionScreen(
     state: ExtensionsViewModel.State,
     contentPadding: PaddingValues,
     searchQuery: String?,
+    selectedPackages: Set<String> = emptySet(),
     onLongClickItem: (Extension) -> Unit,
     onClickItemCancel: (Extension) -> Unit,
     onOpenWebView: (Extension.Available) -> Unit,
@@ -122,6 +124,7 @@ fun ExtensionScreen(
                 ExtensionContent(
                     state = state,
                     contentPadding = contentPadding,
+                    selectedPackages = selectedPackages,
                     onLongClickItem = onLongClickItem,
                     onClickItemCancel = onClickItemCancel,
                     onOpenWebView = onOpenWebView,
@@ -141,6 +144,7 @@ fun ExtensionScreen(
 private fun ExtensionContent(
     state: ExtensionsViewModel.State,
     contentPadding: PaddingValues,
+    selectedPackages: Set<String>,
     onLongClickItem: (Extension) -> Unit,
     onClickItemCancel: (Extension) -> Unit,
     onOpenWebView: (Extension.Available) -> Unit,
@@ -156,7 +160,8 @@ private fun ExtensionContent(
     val installGranted = rememberRequestPackageInstallsPermissionState(initialValue = true)
 
     FastScrollLazyColumn(
-        contentPadding = contentPadding + topSmallPaddingValues,
+        contentPadding = contentPadding + topSmallPaddingValues +
+            PaddingValues(bottom = if (selectedPackages.isEmpty()) 0.dp else 88.dp),
     ) {
         if (!installGranted && state.installer?.requiresSystemPermission == true) {
             item(key = "extension-permissions-warning") {
@@ -177,7 +182,7 @@ private fun ExtensionContent(
                 when (header) {
                     is ExtensionUiModel.Header.Resource -> {
                         val action: @Composable RowScope.() -> Unit =
-                            if (header.textRes == MR.strings.ext_updates_pending) {
+                            if (selectedPackages.isEmpty() && header.textRes == MR.strings.ext_updates_pending) {
                                 {
                                     Button(onClick = { onClickUpdateAll() }) {
                                         Text(
@@ -217,15 +222,25 @@ private fun ExtensionContent(
                     }
                 },
             ) { item ->
+                val picking = selectedPackages.isNotEmpty()
+                val checked = item.extension.pkgName in selectedPackages
                 ExtensionItem(
-                    modifier = Modifier.animateItem(),
+                    picking = picking,
+                    checked = checked,
+                    modifier = Modifier.animateItem().background(
+                        if (checked) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                    ),
                     item = item,
                     onClickItem = {
-                        when (it) {
-                            is Extension.Available -> onInstallExtension(it)
-                            is Extension.Loaded -> onOpenExtension(it)
-                            is Extension.NotLoaded -> {
-                                notLoadedState = it
+                        if (picking) {
+                            if (it is Extension.Installed) onLongClickItem(it)
+                        } else {
+                            when (it) {
+                                is Extension.Available -> onInstallExtension(it)
+                                is Extension.Loaded -> onOpenExtension(it)
+                                is Extension.NotLoaded -> {
+                                    notLoadedState = it
+                                }
                             }
                         }
                     },
@@ -293,6 +308,8 @@ private fun ExtensionContent(
 @Composable
 private fun ExtensionItem(
     item: ExtensionUiModel.Item,
+    picking: Boolean,
+    checked: Boolean,
     onClickItem: (Extension) -> Unit,
     onLongClickItem: (Extension) -> Unit,
     onClickItemCancel: (Extension) -> Unit,
@@ -314,13 +331,22 @@ private fun ExtensionItem(
             ExtensionItemIcon(extension = extension, installStep = installStep)
         },
         action = {
-            ExtensionItemActions(
-                extension = extension,
-                installStep = installStep,
-                onClickItemCancel = onClickItemCancel,
-                onClickItemAction = onClickItemAction,
-                onClickItemSecondaryAction = onClickItemSecondaryAction,
-            )
+            if (picking) {
+                if (extension is Extension.Installed) {
+                    androidx.compose.material3.Checkbox(
+                        checked = checked,
+                        onCheckedChange = { onLongClickItem(extension) },
+                    )
+                }
+            } else {
+                ExtensionItemActions(
+                    extension = extension,
+                    installStep = installStep,
+                    onClickItemCancel = onClickItemCancel,
+                    onClickItemAction = onClickItemAction,
+                    onClickItemSecondaryAction = onClickItemSecondaryAction,
+                )
+            }
         },
     ) {
         ExtensionItemContent(

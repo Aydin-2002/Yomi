@@ -63,7 +63,7 @@ internal object ExtensionLoader {
     private fun getPrivateExtensionDir(context: Context) = File(context.filesDir, "exts")
 
     @Synchronized
-    fun removeCheckedPrivate(context: Context, expected: Extension.Loaded): Boolean {
+    fun removeCheckedPrivate(context: Context, expected: Extension.Installed): Boolean {
         if (expected.isShared) return false
         val file = File(getPrivateExtensionDir(context), "${expected.pkgName}.$PRIVATE_EXTENSION_EXTENSION")
         val info = getArchivePackageInfo(context, file) ?: return false

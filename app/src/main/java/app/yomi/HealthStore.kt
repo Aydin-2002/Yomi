@@ -33,6 +33,7 @@ internal enum class Mode(val label: String) {
     FAILED("Recheck failed"),
     CF("Recheck Cloudflare"),
     ONE("Retry"),
+    SELECTED("Check selected"),
     INSTALL("Install all"),
 }
 

@@ -109,7 +109,8 @@ class BatchService : Service() {
                 if (mode == Mode.INSTALL) {
                     install(intent.getIntExtra("limit", Int.MAX_VALUE))
                 } else {
-                    scan(mode, intent.getStringExtra("id"), intent.getBooleanExtra("remove", false))
+                    val selected = intent.getStringArrayListExtra("selected")?.toSet().orEmpty()
+                    scan(mode, intent.getStringExtra("id"), intent.getBooleanExtra("remove", false), selected)
                 }
                 store.batch.update {
                     it.copy(
@@ -188,11 +189,17 @@ class BatchService : Service() {
         }
     }
 
-    private suspend fun scan(mode: Mode, id: String?, remove: Boolean) = coroutineScope {
+    private suspend fun scan(
+        mode: Mode,
+        id: String?,
+        remove: Boolean,
+        selected: Set<String>,
+    ) = coroutineScope {
         store.started()
         val queue = manager.getLoadedExtensions().filter { ext ->
             ext.pkgName !in store.locked.value && when (mode) {
                 Mode.ONE -> ext.pkgName == id
+                Mode.SELECTED -> ext.pkgName in selected
                 Mode.NEW -> store.read(ext).status.let { it == Status.WAITING || it == Status.SKIP }
                 Mode.FAILED -> store.read(ext).status == Status.FAIL
                 Mode.CF -> store.read(ext).status == Status.CLOUDFLARE
@@ -251,6 +258,7 @@ class BatchService : Service() {
                             checkpoint()
                             result = when {
                                 mode == Mode.ONE -> result.kept("Single check")
+                                mode == Mode.SELECTED -> result.kept("Selected check")
                                 !remove -> result.kept("Auto-remove off")
                                 checks.isEmpty() || checks.size != sources.size ||
                                     checks.any { it.status != Status.FAIL || it.attempt < 3 } ->
@@ -297,6 +305,7 @@ class BatchService : Service() {
             remove: Boolean = false,
             id: String? = null,
             limit: Int = Int.MAX_VALUE,
+            selected: Set<String> = emptySet(),
         ) {
             val store = HealthStore.get(context)
             if (store.batch.value.busy) return
@@ -308,7 +317,8 @@ class BatchService : Service() {
                         .putExtra(
                             "mode",
                             mode.name,
-                        ).putExtra("remove", remove).putExtra("id", id).putExtra("limit", limit),
+                        ).putExtra("remove", remove).putExtra("id", id).putExtra("limit", limit)
+                        .putStringArrayListExtra("selected", ArrayList(selected)),
                 )
             } catch (_: Exception) {
                 store.batch.value = Batch(message = "Unable to start • open Yomi and retry")
