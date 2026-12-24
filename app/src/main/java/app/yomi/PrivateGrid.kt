@@ -99,6 +99,7 @@ internal fun PrivateGrid(
     selection: Set<String>,
     toggle: (String) -> Unit,
     open: (String) -> Unit,
+    resume: (PrivateBook) -> Unit,
     refresh: () -> Unit,
     updating: Boolean,
     options: PrivateOptions,
@@ -115,34 +116,52 @@ internal fun PrivateGrid(
             id == null || id in it.categories || (id == 0L && it.categories.isEmpty())
         }
     }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-        @Composable
-        fun tab(name: String, active: Boolean, click: () -> Unit) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                TextButton(onClick = click) {
-                    val colors = MaterialTheme.colorScheme
-                    Text(name, color = if (active) colors.primary else colors.onSurface)
+    if (public != null ||
+        "Show category tabs" in options.overlays
+    ) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+            @Composable
+            fun tab(name: String, active: Boolean, click: () -> Unit) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    TextButton(onClick = click) {
+                        val colors = MaterialTheme.colorScheme
+                        Text(
+                            if (public == null &&
+                                "Show number of items" !in options.overlays
+                            ) {
+                                name.substringBeforeLast(" (")
+                            } else {
+                                name
+                            },
+                            color = if (active) colors.primary else colors.onSurface,
+                        )
+                    }
+                    if (active) HorizontalDivider(Modifier.width(48.dp), 3.dp, MaterialTheme.colorScheme.primary)
                 }
-                if (active) HorizontalDivider(Modifier.width(48.dp), 3.dp, MaterialTheme.colorScheme.primary)
             }
-        }
-        if (public != null) {
-            tab("All", category == null) { category = null }
-            public.categories.forEach { item ->
-                tab(if (item.isSystemCategory) "Default" else item.name, category == item.id) { category = item.id }
-            }
-        } else {
-            val visible = shelf.books.filterNot { it.archived }
-            val defaults = visible.count { it.groups.isEmpty() }
-            if (defaults > 0) tab("Default ($defaults)", activeGroup == null) { choose(null) }
-            shelf.groups.forEach { item ->
-                tab("$item (${visible.count { item in it.groups }})", activeGroup == item) { choose(item) }
+            if (public != null) {
+                tab("All", category == null) { category = null }
+                public.categories.forEach { item ->
+                    tab(if (item.isSystemCategory) "Default" else item.name, category == item.id) { category = item.id }
+                }
+            } else {
+                val visible = shelf.books.filterNot { it.archived }
+                val defaults = visible.count { it.groups.isEmpty() }
+                if (defaults > 0) tab("Default ($defaults)", activeGroup == null) { choose(null) }
+                shelf.groups.forEach { item ->
+                    tab("$item (${visible.count { item in it.groups }})", activeGroup == item) { choose(item) }
+                }
             }
         }
     }
     val count = if (public == null) books.size else regular.size
-    if (public == null) {
-        PrivateControls(options, count, false) { selectAll(books.mapTo(mutableSetOf()) { it.id }) }
+    if (public == null) PrivateControls(options)
+    if (selection.isNotEmpty()) {
+        val ids = if (public == null) books.map { it.id }.toSet() else regular.map { it.id.toString() }.toSet()
+        Row {
+            TextButton(onClick = { selectAll(selection + ids) }) { Text("Select all") }
+            TextButton(onClick = { selectAll((selection - ids) + (ids - selection)) }) { Text("Invert") }
+        }
     }
     PullRefresh(
         refreshing = updating,
@@ -155,7 +174,7 @@ internal fun PrivateGrid(
                 columns = if (public != null || options.columns == 0) {
                     GridCells.Adaptive(104.dp)
                 } else {
-                    GridCells.Fixed(options.columns)
+                    GridCells.Fixed(if (options.mode == 3) 1 else options.columns)
                 },
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(6.dp),
@@ -185,11 +204,15 @@ internal fun PrivateGrid(
                         val book = books[i]
                         val selected = book.id in selection
                         val border = if (selected) {
-                            Modifier.border(3.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.extraSmall)
+                            Modifier.background(
+                                MaterialTheme.colorScheme.primaryContainer,
+                                MaterialTheme.shapes.extraSmall,
+                            )
+                                .border(3.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.extraSmall)
                         } else {
                             Modifier
                         }
-                        if (options.columns == 1) {
+                        if (options.mode == 3) {
                             Row(
                                 border.fillMaxWidth().combinedClickable(
                                     onClick = { if (selection.isEmpty()) open(book.id) else toggle(book.id) },
@@ -208,36 +231,68 @@ internal fun PrivateGrid(
                             }
                             return@items
                         }
-                        Box(
+                        Column(
                             border.combinedClickable(
                                 onClick = { if (selection.isEmpty()) open(book.id) else toggle(book.id) },
                                 onLongClick = { toggle(book.id) },
                             ).padding(if (selected) 4.dp else 0.dp),
                         ) {
-                            PrivateCover(library, book, Modifier.fillMaxWidth())
-                            val gradient = Brush.verticalGradient(listOf(Color.Transparent, Color.Black))
-                            Text(
-                                book.manga.title,
-                                Modifier.align(Alignment.BottomStart).fillMaxWidth().background(gradient)
-                                    .padding(start = 6.dp, end = 6.dp, top = 24.dp, bottom = 6.dp),
-                                color = Color.White,
-                                style = MaterialTheme.typography.titleSmall,
-                                maxLines = 3,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            )
-                            val badge = when {
-                                selected -> "✓"
-                                book.pending != null -> "Retry move"
-                                book.failed -> "Update failed"
-                                else -> book.manga.chapters.count { !it.read }.takeIf { it > 0 }?.toString()
-                            }
-                            if (badge != null) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.primary,
-                                    shape = MaterialTheme.shapes.extraSmall,
-                                ) {
-                                    Text(badge, Modifier.padding(4.dp), style = MaterialTheme.typography.labelSmall)
+                            Box {
+                                PrivateCover(library, book, Modifier.fillMaxWidth())
+                                if (options.mode == 0) {
+                                    val gradient = Brush.verticalGradient(listOf(Color.Transparent, Color.Black))
+                                    Text(
+                                        book.manga.title,
+                                        Modifier.align(Alignment.BottomStart).fillMaxWidth().background(gradient)
+                                            .padding(start = 6.dp, end = 6.dp, top = 24.dp, bottom = 6.dp),
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 3,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    )
                                 }
+                                val badge = when {
+                                    selected -> "✓"
+                                    book.pending != null -> "Retry move"
+                                    book.failed -> "Update failed"
+                                    else -> listOfNotNull(
+                                        book.pages.size.takeIf {
+                                            it > 0 && "Downloaded chapters" in options.overlays
+                                        }?.let { "↓ $it" },
+                                        book.manga.chapters.count { !it.read }.takeIf {
+                                            it > 0 &&
+                                                "Unread chapters" in options.overlays
+                                        }?.toString(),
+                                        "Local".takeIf {
+                                            book.manga.source == 0L && "Local source" in options.overlays
+                                        },
+                                        book.language.takeIf { it.isNotBlank() && "Language" in options.overlays },
+                                    ).joinToString(" ").ifEmpty { null }
+                                }
+                                if (badge != null) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primary,
+                                        shape = MaterialTheme.shapes.extraSmall,
+                                    ) {
+                                        Text(badge, Modifier.padding(4.dp), style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                                if ("Continue reading button" in options.overlays && selection.isEmpty() &&
+                                    book.pending == null
+                                ) {
+                                    androidx.compose.material3.FilledIconButton(
+                                        onClick = { resume(book) },
+                                        modifier = Modifier.align(Alignment.BottomEnd).size(36.dp),
+                                    ) { Text("▶") }
+                                }
+                            }
+                            if (options.mode == 1) {
+                                Text(
+                                    book.manga.title,
+                                    Modifier.padding(4.dp),
+                                    maxLines = 2,
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
                             }
                         }
                     }

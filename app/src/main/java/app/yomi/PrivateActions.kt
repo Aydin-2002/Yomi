@@ -78,49 +78,51 @@ internal fun PrivateMore(go: (String) -> Unit) {
 }
 
 @Composable
-internal fun PrivateCategories(groups: List<String>, change: (String?, String?) -> Unit) {
+internal fun PrivateCategories(
+    groups: List<String>,
+    back: () -> Unit,
+    reorder: (List<String>) -> Unit,
+    change: (String?, String?) -> Unit,
+) {
     var old by remember { mutableStateOf<String?>(null) }
     var name by remember { mutableStateOf("") }
+    var editing by remember { mutableStateOf(false) }
     var remove by remember { mutableStateOf<String?>(null) }
-    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(
-            name,
-            { name = it },
-            Modifier.weight(1f),
-            label = { Text("Category name") },
-            singleLine = true,
-        )
-        TextButton(
-            enabled = name.isNotBlank() && name.trim() !in groups,
-            onClick = {
-                change(old, name.trim())
-                old = null
-                name = ""
+    val entries = remember(groups) { groups.mapIndexed { i, g -> Category(i + 1L, g, i.toLong(), 0L) } }
+    val ordered = remember(groups) { groups.toMutableList() }
+    eu.kanade.presentation.category.CategoryScreen(
+        state = eu.kanade.tachiyomi.ui.category.CategoryScreenState.Success(entries),
+        onClickCreate = {
+            old = null
+            name = ""
+            editing = true
+        },
+        onClickRename = {
+            old = it.name
+            name = it.name
+            editing = true
+        },
+        onClickDelete = { remove = it.name },
+        onChangeOrder = { item, index ->
+            ordered.remove(item.name)
+            ordered.add(index, item.name)
+            reorder(ordered.toList())
+        },
+        navigateUp = back,
+    )
+    if (editing) {
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text(if (old == null) "Add category" else "Rename category") },
+            text = { OutlinedTextField(name, { name = it }, label = { Text("Category name") }, singleLine = true) },
+            confirmButton = {
+                TextButton(enabled = name.isNotBlank() && name.trim() !in groups, onClick = {
+                    editing = false
+                    change(old, name.trim())
+                }) { Text("OK") }
             },
-        ) { Text(if (old == null) "Create" else "Rename") }
-        if (old != null) {
-            IconButton(onClick = {
-                old = null
-                name = ""
-            }) { Icon(MaterialSymbols.Rounded.Close, "Cancel") }
-        }
-    }
-    LazyColumn {
-        items(groups) { group ->
-            ListItem(
-                headlineContent = { Text(group) },
-                leadingContent = { Icon(MaterialSymbols.Rounded.Folder, null) },
-                trailingContent = {
-                    Row {
-                        IconButton(onClick = {
-                            old = group
-                            name = group
-                        }) { Icon(MaterialSymbols.Rounded.Edit, "Rename") }
-                        IconButton(onClick = { remove = group }) { Icon(MaterialSymbols.Rounded.Delete, "Delete") }
-                    }
-                },
-            )
-        }
+            dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } },
+        )
     }
     remove?.let { group ->
         PrivatePrompt("Delete category?", "Titles in $group will be kept.", "Delete", { remove = null }) {
@@ -203,6 +205,8 @@ internal fun PrivateAssign(
     groups: List<String>,
     cancel: () -> Unit,
     importing: Boolean = false,
+    initial: List<Set<String>> = emptyList(),
+    edit: () -> Unit,
     apply: (Set<String>, Set<String>) -> Unit,
 ) {
     var add by remember { mutableStateOf(emptySet<String>()) }
@@ -218,25 +222,38 @@ internal fun PrivateAssign(
                     Text("Create a category in More first.")
                 }
                 groups.forEach { group ->
-                    val state = when (group) {
-                        in add -> "Add"
-                        in remove -> "Remove"
-                        else -> if (importing) "Select" else "Unchanged"
+                    val count = initial.count { group in it }
+                    val checked = group in add || (group !in remove && count > 0 && count == initial.size)
+                    val partial = group !in add && group !in remove && count > 0 && count < initial.size
+                    val state = when {
+                        partial -> androidx.compose.ui.state.ToggleableState.Indeterminate
+                        checked -> androidx.compose.ui.state.ToggleableState.On
+                        else -> androidx.compose.ui.state.ToggleableState.Off
                     }
-                    TextButton(onClick = {
-                        when (group) {
-                            in add -> {
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
+                            if (checked) {
                                 add = add - group
-                                if (!importing) remove = remove + group
+                                remove = remove + group
+                            } else {
+                                remove = remove - group
+                                add = add + group
                             }
-                            in remove -> remove = remove - group
-                            else -> add = add + group
-                        }
-                    }) { Text("$group · $state") }
+                        }.padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.TriStateCheckbox(state = state, onClick = null)
+                        Text(group, Modifier.padding(start = 16.dp))
+                    }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { apply(add, remove) }) { Text("Save") } },
-        dismissButton = { TextButton(onClick = cancel) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = { apply(add, remove) }) { Text("OK") } },
+        dismissButton = {
+            Row {
+                TextButton(onClick = edit) { Text("Edit") }
+                TextButton(onClick = cancel) { Text("Cancel") }
+            }
+        },
     )
 }

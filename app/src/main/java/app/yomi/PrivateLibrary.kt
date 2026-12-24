@@ -57,6 +57,7 @@ internal data class PrivateBook(
     val cover: String? = null,
     val lastUpdate: Long = 0,
     val archived: Boolean = false,
+    val language: String = "",
     val archives: Set<String> = emptySet(),
     val info: Map<String, String> = emptyMap(),
 )
@@ -252,6 +253,7 @@ class PrivateLibrary(
                 null
             },
             pending = manga.id,
+            language = source(manga.source).lang,
             groups = groups.intersect(shelf.groups.toSet()),
             archives = archives,
             info = info,
@@ -493,6 +495,7 @@ class PrivateLibrary(
         return book.copy(
             failed = false,
             lastUpdate = System.currentTimeMillis(),
+            language = source(id).lang,
             pages = downloadsByUrl,
             archives = book.archives.mapTo(mutableSetOf()) { remapped[it] ?: it },
             info = book.info.mapKeys { remapped[it.key] ?: it.key },

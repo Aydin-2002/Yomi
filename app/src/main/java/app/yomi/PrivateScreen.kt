@@ -48,8 +48,11 @@ import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.automirroredrounded.ArrowBack
 import mihon.icons.materialsymbols.rounded.Add
 import mihon.icons.materialsymbols.rounded.Delete
+import mihon.icons.materialsymbols.rounded.Download
+import mihon.icons.materialsymbols.rounded.FilterList
 import mihon.icons.materialsymbols.rounded.Folder
 import mihon.icons.materialsymbols.rounded.MoreVert
+import mihon.icons.materialsymbols.rounded.Search
 
 @Composable
 internal fun PrivateScreen(close: () -> Unit) {
@@ -95,6 +98,24 @@ private fun PrivateContents(close: () -> Unit) {
     var refreshId by remember { mutableIntStateOf(0) }
     var migration by remember { mutableStateOf(emptyList<PrivateBook>()) }
     val book = shelf.books.find { it.id == selected }
+    val options = views.getOrPut(shelf.category(group)) { PrivateOptions() }
+    val parts = remember(selected) { PrivateOptions().apply { reverse = true } }
+    var editFromDialog by remember { mutableStateOf(false) }
+    var order by remember { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(order) {
+        val sorted = order ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(300)
+        try {
+            withContext(Dispatchers.IO) {
+                library.edit { old -> if (sorted.toSet() == old.groups.toSet()) old.copy(groups = sorted) else old }
+            }
+            reload()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            error = "Could not reorder categories"
+        }
+    }
 
     fun reload() {
         refreshId++
@@ -182,6 +203,41 @@ private fun PrivateContents(close: () -> Unit) {
         return
     }
 
+    if (screen == PRIVATE_CATEGORIES || editFromDialog) {
+        fun finishEditing() {
+            if (editFromDialog) editFromDialog = false else screen = PRIVATE_MORE
+        }
+        BackHandler { finishEditing() }
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            if (error.isNotBlank()) Text(error)
+            PrivateCategories(shelf.groups, ::finishEditing, { order = it }) { old, new ->
+                group = null
+                run {
+                    library.edit { current ->
+                        val names = if (old == null) {
+                            current.groups + listOfNotNull(new)
+                        } else {
+                            current.groups.mapNotNull { if (it == old) new else it }
+                        }
+                        current.copy(
+                            groups = names,
+                            books = current.books.map {
+                                if (old == null ||
+                                    old !in it.groups
+                                ) {
+                                    it
+                                } else {
+                                    it.copy(groups = (it.groups - old) + listOfNotNull(new))
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
     when (dialog) {
         IMPORT -> PrivatePrompt(
             "Move ${selection.size} to private?",
@@ -190,7 +246,9 @@ private fun PrivateContents(close: () -> Unit) {
             "Move",
             { dialog = "" },
         ) { dialog = "Choose categories" }
-        "Choose categories" -> PrivateAssign(shelf.groups, { dialog = "" }, importing = true) { groups, _ ->
+        "Choose categories" -> PrivateAssign(shelf.groups, {
+            dialog = ""
+        }, importing = true, edit = { editFromDialog = true }) { groups, _ ->
             val chosen = public?.books.orEmpty().filter { it.id.toString() in selection }
             selection = emptySet()
             public = null
@@ -229,10 +287,21 @@ private fun PrivateContents(close: () -> Unit) {
                 }
             }
         }
-        ASSIGN -> PrivateAssign(shelf.groups, { dialog = "" }) { plus, minus ->
+        ASSIGN -> PrivateAssign(
+            shelf.groups,
+            {
+                dialog = ""
+                if (book != null) selection = emptySet()
+            },
+            initial = shelf.books.filter {
+                it.id in selection
+            }.map { it.groups },
+            edit = { editFromDialog = true },
+        ) { plus, minus ->
             val ids = selection
             selection = emptySet()
             dialog = ""
+
             run {
                 library.edit { old ->
                     old.copy(
@@ -272,19 +341,45 @@ private fun PrivateContents(close: () -> Unit) {
                         Icon(MaterialSymbols.Rounded.Delete, REMOVE)
                     }
                 }
-                book != null && book.pending == null -> Box {
-                    IconButton(onClick = { menu = true }) { Icon(MaterialSymbols.Rounded.MoreVert, "More") }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Migrate") },
-                            onClick = {
+                book != null && book.pending == null -> {
+                    IconButton(onClick = { parts.sheet = true }) { Icon(MaterialSymbols.Rounded.FilterList, "Filter") }
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(MaterialSymbols.Rounded.MoreVert, "More") }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("Refresh") }, onClick = {
                                 menu = false
-                                guard(setOf(book.id)) { migration = listOf(book) }
-                            },
-                        )
+                                guard(setOf(book.id)) {
+                                    run {
+                                        val copy = library.snapshot().books.single { it.id == book.id }
+                                        val updated = library.refresh(copy)
+                                        library.edit { it.replace(updated) }
+                                    }
+                                }
+                            })
+                            DropdownMenuItem(text = { Text("Edit categories") }, onClick = {
+                                menu = false
+                                selection = setOf(book.id)
+                                dialog = ASSIGN
+                            })
+                            DropdownMenuItem(text = { Text("Search") }, onClick = {
+                                menu = false
+                                parts.search = true
+                            })
+                            DropdownMenuItem(
+                                text = { Text("Migrate") },
+                                onClick = {
+                                    menu = false
+                                    guard(setOf(book.id)) { migration = listOf(book) }
+                                },
+                            )
+                        }
                     }
                 }
                 top && screen == PRIVATE_HOME -> {
+                    IconButton(onClick = { options.search = true }) { Icon(MaterialSymbols.Rounded.Search, "Search") }
+                    IconButton(onClick = {
+                        options.sheet = true
+                    }) { Icon(MaterialSymbols.Rounded.FilterList, "Filter") }
                     IconButton(onClick = {
                         run {
                             val list = library.ordinary().distinctBy { it.id }.sortedBy { it.manga.title.lowercase() }
@@ -309,24 +404,6 @@ private fun PrivateContents(close: () -> Unit) {
                         }
                     }
                 }
-                book == null && screen == PRIVATE_CATEGORIES -> PrivateCategories(shelf.groups) { old, new ->
-                    group = null
-                    run {
-                        library.edit { current ->
-                            current.copy(
-                                groups = current.groups.filterNot { it == old } + listOfNotNull(new),
-                                books = current.books.map {
-                                    if (old == null || old !in it.groups) {
-                                        it
-                                    } else {
-                                        it.copy(groups = (it.groups - old) + listOfNotNull(new))
-                                    }
-                                },
-                            )
-                        }
-                    }
-                }
-
                 book == null -> PrivateGrid(
                     library, shelf, public, group,
                     choose = { if (!busy) group = it },
@@ -365,7 +442,11 @@ private fun PrivateContents(close: () -> Unit) {
                         }
                     },
                     updating = busy,
-                    options = views.getOrPut(shelf.category(group)) { PrivateOptions() },
+                    options = options,
+                    resume = { entry ->
+                        selected = entry.id
+                        chapter = entry.resumeChapter()
+                    },
                     selectAll = { if (!busy) selection = it },
                 )
                 book.pending != null -> {
@@ -376,6 +457,7 @@ private fun PrivateContents(close: () -> Unit) {
                     library,
                     book,
                     queue,
+                    options = parts,
                     read = { chapter = it },
                     change = { urls, action ->
                         run {
@@ -409,6 +491,13 @@ private fun PrivateContents(close: () -> Unit) {
                 )
             }
         }
-        if (top) PrivateBottom(screen) { if (!busy) screen = it }
+        if (top) {
+            PrivateBottom(screen) {
+                if (!busy) {
+                    if (screen == PRIVATE_HOME && it == PRIVATE_HOME) options.sheet = true
+                    screen = it
+                }
+            }
+        }
     }
 }

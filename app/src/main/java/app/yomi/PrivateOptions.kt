@@ -1,13 +1,21 @@
 package app.yomi
-
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -15,15 +23,30 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+
+internal fun PrivateBook.resumeChapter(): String? {
+    val chapters = manga.chapters.sortedBy { it.chapterNumber }
+    return chapters.firstOrNull { !it.read && it.lastPageRead > 0 }?.url
+        ?: chapters.firstOrNull { !it.read }?.url ?: chapters.firstOrNull()?.url
+}
 
 internal class PrivateOptions {
     var query by mutableStateOf("")
     var sort by mutableStateOf(0)
     var reverse by mutableStateOf(false)
     var filters by mutableStateOf(emptyMap<String, Boolean>())
-    var columns by mutableStateOf(0)
+    var columns by mutableStateOf(2)
+    var mode by mutableStateOf(1)
+    var sheet by mutableStateOf(false)
+    var search by mutableStateOf(false)
+    var number by mutableStateOf(false)
+    var scanlator by mutableStateOf<String?>(null)
+    var overlays by mutableStateOf(
+        setOf("Unread chapters", "Downloaded chapters", "Continue reading button", "Show category tabs"),
+    )
 
     fun accepts(vararg flags: Pair<String, Boolean>) =
         flags.all { (key, value) -> filters[key]?.let { it == value } ?: true }
@@ -72,91 +95,159 @@ internal fun Shelf.visible(group: String?, options: PrivateOptions): List<Privat
     return if (options.reverse) sorted.asReversed() else sorted
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun PrivateControls(
     options: PrivateOptions,
-    count: Int,
-    chapters: Boolean,
-    selectAll: () -> Unit,
+    chapters: Boolean = false,
+    scanlators: List<String> = emptyList(),
 ) {
-    var menu by remember { mutableStateOf("") }
-    var search by remember { mutableStateOf(options.query.isNotEmpty()) }
+    if (options.search) {
+        OutlinedTextField(
+            options.query,
+            { options.query = it },
+            label = { Text(if (chapters) "Chapter or scanlator" else "Title, author or genre") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            trailingIcon = {
+                TextButton(onClick = {
+                    options.query = ""
+                    options.search = false
+                }) { Text("Close") }
+            },
+        )
+    }
+    if (!options.sheet) return
+    var tab by remember { mutableStateOf(0) }
+    val labels = listOf("Filter", "Sort", "Display")
     val sorts = if (chapters) {
-        listOf("Chapter number", "Source order", "Upload date", "Fetch date", "Name")
+        listOf("By chapter number", "By source", "By upload date", "By fetch date", "Alphabetically")
     } else {
         listOf(
-            "Title", "Last read", "Last update", "Unread", "Chapters", "Latest chapter",
-            "Fetch date", "Date added", "Tracker score", "Random",
+            "Alphabetically", "Last read", "Last update check", "Unread count", "Total chapters",
+            "Latest chapter", "Chapter fetch date", "Date added", "Tracker score", "Random",
         )
     }
     val flags = if (chapters) {
         listOf("Downloaded", "Unread", "Bookmarked")
     } else {
-        listOf("Downloaded", "Unread", "Started", "Completed", "Bookmarked", "Tracked", "Update failed")
+        listOf("Downloaded", "Unread", "Started", "Bookmarked", "Completed", "Update failed")
     }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-        TextButton(onClick = {
-            search = !search
-            if (!search) options.query = ""
-        }) { Text(if (search) "Close search" else "Search") }
-        TextButton(onClick = { menu = "Filter" }) { Text("Filter (${options.filters.size})") }
-        TextButton(onClick = { menu = "Sort" }) { Text(sorts[options.sort]) }
-        TextButton(onClick = { options.reverse = !options.reverse }) {
-            Text(if ((options.sort == 0 || chapters) != options.reverse) "↑" else "↓")
+    ModalBottomSheet(onDismissRequest = { options.sheet = false }) {
+        TabRow(selectedTabIndex = tab) {
+            labels.forEachIndexed { i, label ->
+                Tab(selected = i == tab, onClick = { tab = i }, text = { Text(label) })
+            }
         }
-        if (!chapters) TextButton(onClick = { menu = "Display" }) { Text("Display") }
-        TextButton(onClick = selectAll, enabled = count > 0) { Text("Select all ($count)") }
-        DropdownMenu(expanded = menu.isNotEmpty(), onDismissRequest = { menu = "" }) {
-            when (menu) {
-                "Sort" -> sorts.forEachIndexed { index, label ->
-                    DropdownMenuItem(text = { Text(label) }, onClick = {
-                        options.sort = index
-                        options.reverse = false
-                        menu = ""
-                    })
-                }
-                "Display" -> (0..6).forEach { size ->
-                    val label = when (size) {
-                        0 -> "Adaptive grid"
-                        1 -> "List"
-                        else -> "$size columns"
-                    }
-                    DropdownMenuItem(text = { Text(label) }, onClick = {
-                        options.columns = size
-                        menu = ""
-                    })
-                }
-                else -> {
-                    flags.forEach { flag ->
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+            when (tab) {
+                0 -> {
+                    for (flag in flags) {
                         val state = options.filters[flag]
-                        val prefix = when (state) {
-                            true -> "Only"
-                            false -> "Exclude"
-                            null -> "Any"
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                options.filters =
+                                    if (state ==
+                                        false
+                                    ) {
+                                        options.filters - flag
+                                    } else {
+                                        options.filters + (flag to (state == null))
+                                    }
+                            }.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            androidx.compose.material3.TriStateCheckbox(
+                                state = when (state) {
+                                    true -> androidx.compose.ui.state.ToggleableState.On
+                                    false -> androidx.compose.ui.state.ToggleableState.Indeterminate
+                                    null -> androidx.compose.ui.state.ToggleableState.Off
+                                },
+                                onClick = null,
+                            )
+                            Text(flag, Modifier.padding(start = 16.dp))
                         }
-                        DropdownMenuItem(text = { Text("$prefix · $flag") }, onClick = {
-                            options.filters = if (state == false) {
-                                options.filters - flag
-                            } else {
-                                options.filters + (flag to (state == null))
-                            }
-                        })
                     }
-                    DropdownMenuItem(text = { Text("Clear filters") }, onClick = {
-                        options.filters = emptyMap()
-                        menu = ""
-                    })
+                    if (chapters && scanlators.isNotEmpty()) {
+                        Text("Scanlator")
+                        scanlators.forEach { name ->
+                            FilterChip(selected = options.scanlator == name, onClick = {
+                                options.scanlator = if (options.scanlator == name) null else name
+                            }, label = { Text(name) })
+                        }
+                    }
+                }
+                1 -> {
+                    val indices = if (chapters) listOf(1, 0, 2, 4) else listOf(0, 4, 1, 2, 3, 5, 6, 7, 9)
+                    for (i in indices) {
+                        val arrow = when {
+                            i != options.sort -> "     "
+                            (i == 0 || chapters) != options.reverse -> "↑   "
+                            else -> "↓   "
+                        }
+                        Text(
+                            arrow + sorts[i],
+                            Modifier.fillMaxWidth().clickable {
+                                options.reverse = i == options.sort && !options.reverse
+                                options.sort = i
+                            }.padding(12.dp),
+                        )
+                    }
+                }
+                else -> if (chapters) {
+                    listOf("Source title", "Chapter number").forEachIndexed { i, name ->
+                        Row(Modifier.fillMaxWidth().clickable { options.number = i == 1 }.padding(12.dp)) {
+                            androidx.compose.material3.RadioButton(
+                                selected = options.number == (i == 1),
+                                onClick = null,
+                            )
+                            Text(name, Modifier.padding(start = 16.dp))
+                        }
+                    }
+                } else {
+                    Text("Display mode")
+                    listOf("Compact grid", "Comfortable grid", "Cover-only grid", "List").chunked(2).forEachIndexed {
+                            row,
+                            names,
+                        ->
+                        Row {
+                            names.forEachIndexed { col, name ->
+                                val i = row * 2 + col
+                                FilterChip(selected = options.mode == i, onClick = {
+                                    options.mode = i
+                                }, label = { Text(name) }, modifier = Modifier.padding(end = 8.dp))
+                            }
+                        }
+                    }
+                    if (options.mode != 3) {
+                        Text("Items per row    ${options.columns}")
+                        Slider(value = options.columns.toFloat(), onValueChange = {
+                            options.columns = it.toInt()
+                        }, valueRange = 1f..10f, steps = 8)
+                    }
+                    val fields = listOf(
+                        "Downloaded chapters",
+                        "Unread chapters",
+                        "Local source",
+                        "Language",
+                        "Continue reading button",
+                        "Show category tabs",
+                        "Show number of items",
+                    )
+                    fields.forEachIndexed { i, label ->
+                        if (i == 0 || i == 5) Text(if (i == 0) "Overlay" else "Tabs")
+                        val checked = label in options.overlays
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                options.overlays = if (checked) options.overlays - label else options.overlays + label
+                            }.padding(12.dp),
+                        ) {
+                            Checkbox(checked = checked, onCheckedChange = null)
+                            Text(label, Modifier.padding(start = 16.dp))
+                        }
+                    }
                 }
             }
         }
-    }
-    if (search) {
-        OutlinedTextField(
-            value = options.query,
-            onValueChange = { options.query = it },
-            label = { Text(if (chapters) "Chapter or scanlator" else "Title, author or genre") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-        )
     }
 }
