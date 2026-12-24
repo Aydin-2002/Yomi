@@ -11,8 +11,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import eu.kanade.tachiyomi.util.view.setComposeContent
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import mihon.app.di.appGraph
 import java.security.SecureRandom
@@ -27,7 +29,15 @@ internal enum class LockKind(val label: String) {
 
 internal enum class LockAction { UNLOCK, SET, RECOVERY, DISABLE, DEVICE, FINGERPRINT }
 
-internal fun validSequence(value: String) = value.length == 5 && value.toSet() == "12345".toSet()
+internal fun validSequence(value: String): Boolean {
+    if (value.length != 5) return false
+    var mask = 0
+    for (tab in value) {
+        if (tab !in '1'..'5') return false
+        mask = mask or (1 shl (tab - '1'))
+    }
+    return mask == 31
+}
 
 internal object Access {
     private const val PIN = "entry"
@@ -80,7 +90,9 @@ internal object Access {
     }
 
     private fun derive(value: String, salt: ByteArray): ByteArray {
-        val spec = PBEKeySpec(value.toCharArray(), salt, 600_000, 256)
+        val chars = value.toCharArray()
+        val spec = PBEKeySpec(chars, salt, 600_000, 256)
+        chars.fill('\u0000')
         return try {
             SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
         } finally {
@@ -92,7 +104,12 @@ internal object Access {
         val prefs = prefs(context)
         val token = prefs.getString(key, null) ?: return false
         val salt = android.util.Base64.decode(prefs.getString("$key.salt", ""), android.util.Base64.NO_WRAP)
-        return VaultCrypto.matches(key, token, derive(value, salt))
+        val derived = derive(value, salt)
+        return try {
+            VaultCrypto.matches(key, token, derived)
+        } finally {
+            derived.fill(0)
+        }
     }
 
     val revision = mutableIntStateOf(0)
@@ -135,6 +152,11 @@ internal object Access {
             LockKind.entries.find { it.name == p.getString("$key.kind", null) } ?: LockKind.PASSWORD
         } else {
             null
+        }
+        if (current != null) {
+            activity.lifecycleScope.launch(Dispatchers.IO) {
+                runCatching { VaultCrypto.prepareAccess() }
+            }
         }
         val dialog = ComponentDialog(activity, android.R.style.Theme_Material_NoActionBar)
         dialog.setCancelable(!unlock)

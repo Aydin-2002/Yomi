@@ -44,6 +44,8 @@ internal fun PatternPad(value: String, busy: Boolean, finished: () -> Unit, chan
                 val down = awaitFirstDown()
                 down.consume()
                 val side = size.width.toFloat()
+                val centers = Array(9) { center(it, side) }
+                val radiusSquared = side * side / 100f
                 var path = ""
                 var previous = ""
                 var last = down.position
@@ -51,7 +53,7 @@ internal fun PatternPad(value: String, busy: Boolean, finished: () -> Unit, chan
                     val count = ceil((point - last).getDistance() / (side / 24f)).toInt().coerceIn(1, 100)
                     for (step in 1..count) {
                         val pos = last + (point - last) * (step.toFloat() / count)
-                        val dot = (0..8).find { (pos - center(it, side)).getDistance() <= side / 10f }
+                        val dot = (0..8).find { (pos - centers[it]).getDistanceSquared() <= radiusSquared }
                         if (dot != null) path = appendDot(path, dot)
                     }
                     if (previous != path) {
@@ -75,14 +77,20 @@ internal fun PatternPad(value: String, busy: Boolean, finished: () -> Unit, chan
             }
         },
     ) {
-        val points = value.map { center(it.digitToInt(), size.width) }
         val tail = end
-        if (tail != null) {
-            (points + tail).zipWithNext { a, b -> drawLine(colors.primary, a, b, 3.dp.toPx()) }
+        if (tail != null && value.isNotEmpty()) {
+            var from = center(value.first().digitToInt(), size.width)
+            val stroke = 3.dp.toPx()
+            for (index in 1 until value.length) {
+                val to = center(value[index].digitToInt(), size.width)
+                drawLine(colors.primary, from, to, stroke)
+                from = to
+            }
+            drawLine(colors.primary, from, tail, stroke)
         }
         for (i in 0..8) {
             val point = center(i, size.width)
-            val chosen = tail != null && point in points
+            val chosen = tail != null && i.digitToChar() in value
             if (chosen) drawCircle(colors.primary.copy(alpha = 0.2f), 21.dp.toPx(), point)
             drawCircle(if (chosen) colors.primary else colors.onSurface, 6.dp.toPx(), point)
         }

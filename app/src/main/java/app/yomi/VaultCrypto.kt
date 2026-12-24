@@ -42,6 +42,11 @@ internal object VaultCrypto {
     private val dataKey by lazy { key("yomi.private.data.1", false) }
     private val accessKey by lazy { key("yomi.private.access.1", true) }
 
+    fun prepareAccess() {
+        // Load the existing key off the input path. Never retain a credential or a derived value.
+        accessKey
+    }
+
     fun token(label: String, value: ByteArray): String = Mac.getInstance("HmacSHA256").run {
         init(accessKey)
         update(label.toByteArray())

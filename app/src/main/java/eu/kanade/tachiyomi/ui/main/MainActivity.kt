@@ -328,6 +328,7 @@ class MainActivity : BaseActivity() {
 
         if (isLaunch && libraryPreferences.autoClearChapterCache.get()) {
             lifecycleScope.launch(Dispatchers.IO) {
+                firstFrame.await()
                 chapterCache.clear()
             }
         }
