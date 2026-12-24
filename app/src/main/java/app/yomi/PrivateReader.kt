@@ -1,8 +1,13 @@
 package app.yomi
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,8 +24,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -29,43 +36,117 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
+import eu.kanade.tachiyomi.data.backup.models.BackupHistory
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
+import eu.kanade.tachiyomi.ui.reader.viewer.ViewerNavigation.NavigationRegion
+import eu.kanade.tachiyomi.ui.reader.viewer.navigation.DisabledNavigation
+import eu.kanade.tachiyomi.ui.reader.viewer.navigation.EdgeNavigation
+import eu.kanade.tachiyomi.ui.reader.viewer.navigation.KindlishNavigation
+import eu.kanade.tachiyomi.ui.reader.viewer.navigation.LNavigation
+import eu.kanade.tachiyomi.ui.reader.viewer.navigation.RightAndLeftNavigation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.automirroredrounded.ArrowBack
 import okio.Buffer
 import tachiyomi.core.common.util.system.ImageUtil
+import tachiyomi.presentation.core.util.collectAsState
 
 @Composable
-internal fun PrivateReader(library: PrivateLibrary, book: PrivateBook, url: String, back: () -> Unit) {
+internal fun PrivateReader(
+    library: PrivateLibrary,
+    book: PrivateBook,
+    url: String,
+    back: () -> Unit,
+    jump: (String) -> Unit,
+) {
     val chapter = remember(book.id, url) { book.manga.chapters.single { it.url == url } }
     val local = remember { book.pages[url] }
     val prefs = LocalContext.current.appGraph.readerPreferences
-    val mode = remember {
-        val flags = book.manga.viewer_flags ?: book.manga.viewer
-        val override = flags and ReadingMode.MASK
-        ReadingMode.fromPreference(if (override == 0) prefs.defaultReadingMode.get() else override)
-    }
+    val scope = rememberCoroutineScope()
+    var flags by remember { mutableIntStateOf(book.manga.viewer_flags ?: book.manga.viewer) }
+    var settings by remember { mutableStateOf(false) }
+    val defaultMode by prefs.defaultReadingMode.collectAsState()
+    val mode = ReadingMode.fromPreference((flags and ReadingMode.MASK).takeIf { it != 0 } ?: defaultMode)
+    val showNumber by prefs.showPageNumber.collectAsState()
+    val gray by prefs.grayscale.collectAsState()
+    val invert by prefs.invertedColors.collectAsState()
+    val padding by prefs.webtoonSidePadding.collectAsState()
+    val scale by prefs.imageScaleType.collectAsState()
+    val zoom by prefs.zoomStart.collectAsState()
+    val duration by prefs.doubleTapAnimSpeed.collectAsState()
+    val landscape by prefs.landscapeZoom.collectAsState()
+    val theme by prefs.readerTheme.collectAsState()
+    val ordered = remember(book.id) { book.manga.chapters.sortedBy { it.chapterNumber } }
+    val position = ordered.indexOfFirst { it.url == url }
     val strip = mode == ReadingMode.WEBTOON || mode == ReadingMode.CONTINUOUS_VERTICAL
+    val crop by (if (strip) prefs.cropBordersWebtoon else prefs.cropBorders).collectAsState()
+    val config = ReaderPageImageView.Config(
+        zoomDuration = duration,
+        cropBorders = crop,
+        landscapeZoom = !strip && landscape,
+        minimumScaleType = if (strip) SubsamplingScaleImageView.SCALE_TYPE_FIT_WIDTH else scale,
+        zoomStartPosition = when (zoom) {
+            2 -> ReaderPageImageView.ZoomStartPosition.LEFT
+            3 -> ReaderPageImageView.ZoomStartPosition.RIGHT
+            4 -> ReaderPageImageView.ZoomStartPosition.CENTER
+            else -> if (mode == ReadingMode.RIGHT_TO_LEFT) {
+                ReaderPageImageView.ZoomStartPosition.RIGHT
+            } else {
+                ReaderPageImageView.ZoomStartPosition.LEFT
+            }
+        },
+    )
     var pages by remember { mutableStateOf<List<Page>?>(null) }
     var error by remember { mutableStateOf(false) }
     var bars by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
     var failedSave by remember { mutableStateOf(false) }
+    if (settings) {
+        PrivateSettings(book, flags, prefs, { flags = it }, { settings = false })
+    }
+    var persisted by remember { mutableIntStateOf(flags) }
+    LaunchedEffect(flags) {
+        val requested = flags
+        if (requested != persisted) {
+            try {
+                withContext(Dispatchers.IO) {
+                    library.edit { old ->
+                        old.books.single { it.id == book.id }.manga.viewer_flags = requested
+                        old
+                    }
+                }
+                persisted = requested
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                failedSave = true
+            }
+        }
+    }
     LaunchedEffect(retry) {
         if (local == null) {
             error = false
@@ -78,8 +159,43 @@ internal fun PrivateReader(library: PrivateLibrary, book: PrivateBook, url: Stri
             }
         }
     }
-    val count = local?.size ?: pages?.size ?: 0
-    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+    val split by (if (strip) prefs.dualPageSplitWebtoon else prefs.dualPageSplitPaged).collectAsState()
+    val reverse by (if (strip) prefs.dualPageInvertWebtoon else prefs.dualPageInvertPaged).collectAsState()
+    val rotate by (if (strip) prefs.dualPageRotateToFitWebtoon else prefs.dualPageRotateToFit).collectAsState()
+    val flip by (if (strip) prefs.dualPageRotateToFitInvertWebtoon else prefs.dualPageRotateToFitInvert)
+        .collectAsState()
+    val nav by (if (strip) prefs.navigationModeWebtoon else prefs.navigationModePager).collectAsState()
+    val inversion by (if (strip) prefs.webtoonNavInverted else prefs.pagerNavInverted).collectAsState()
+    val byVolume by prefs.readWithVolumeKeys.collectAsState()
+    val volumeReverse by prefs.readWithVolumeKeysInverted.collectAsState()
+    val transition by prefs.pageTransitions.collectAsState()
+    val navigator = remember(nav, mode, inversion) {
+        when (nav) {
+            1 -> LNavigation()
+            2 -> KindlishNavigation()
+            3 -> EdgeNavigation()
+            4 -> RightAndLeftNavigation()
+            5 -> DisabledNavigation()
+            else -> if (strip || mode == ReadingMode.VERTICAL) LNavigation() else RightAndLeftNavigation()
+        }.apply { invertMode = inversion }
+    }
+    val rawCount = local?.size ?: pages?.size ?: 0
+    var wide by remember(split, rotate, mode) { mutableStateOf(emptySet<Int>()) }
+    val slices = remember(rawCount, wide) {
+        buildList {
+            repeat(rawCount) { page ->
+                add(page to false)
+                if (page in wide) add(page to true)
+            }
+        }
+    }
+    val count = slices.size
+    val background = when (theme) {
+        0 -> Color.White
+        2 -> Color.DarkGray
+        else -> Color.Black
+    }
+    Box(Modifier.fillMaxSize().background(background), contentAlignment = Alignment.Center) {
         if (error) {
             Button(onClick = { retry++ }) { Text("Retry chapter") }
         } else if (count == 0) {
@@ -88,7 +204,8 @@ internal fun PrivateReader(library: PrivateLibrary, book: PrivateBook, url: Stri
             val start = remember { chapter.lastPageRead.coerceIn(0L, count.toLong() - 1).toInt() }
             val list = rememberLazyListState(start)
             val pager = rememberPagerState(initialPage = start) { count }
-            val current by remember {
+            var anchor by remember { mutableIntStateOf(start) }
+            val current by remember(strip) {
                 derivedStateOf {
                     if (!strip) {
                         pager.settledPage
@@ -101,17 +218,28 @@ internal fun PrivateReader(library: PrivateLibrary, book: PrivateBook, url: Stri
                     }
                 }
             }
-            val loaded = remember { androidx.compose.runtime.mutableStateMapOf<Int, Boolean>() }
-            LaunchedEffect(current, loaded[current]) {
-                val index = current
-                if (loaded[index] != true) return@LaunchedEffect
-                delay(100)
+            LaunchedEffect(strip) {
+                val target = anchor.coerceIn(0, count - 1)
+                if (strip) list.scrollToItem(target) else pager.scrollToPage(target)
+            }
+            val loaded = remember { androidx.compose.runtime.mutableStateMapOf<Pair<Int, Boolean>, Boolean>() }
+            val slice = slices.getOrNull(current) ?: slices.last()
+            LaunchedEffect(slice, loaded[slice], strip) {
+                val index = slice.first
+                if (loaded[slice] != true) return@LaunchedEffect
+                delay(80)
+                anchor = current
                 try {
                     withContext(Dispatchers.IO) {
                         library.edit { old ->
-                            val saved = old.books.single { it.id == book.id }.manga.chapters.single { it.url == url }
+                            val manga = old.books.single { it.id == book.id }.manga
+                            val saved = manga.chapters.single { it.url == url }
+                            val history = manga.history.firstOrNull { it.url == url }
+                            val now = System.currentTimeMillis()
+                            manga.history = manga.history.filterNot { it.url == url } +
+                                (history?.copy(lastRead = now) ?: BackupHistory(url, now))
                             saved.lastPageRead = index.toLong()
-                            if (index == count - 1) saved.read = true
+                            if (current == count - 1) saved.read = true
                             old
                         }
                     }
@@ -122,28 +250,162 @@ internal fun PrivateReader(library: PrivateLibrary, book: PrivateBook, url: Stri
                     failedSave = true
                 }
             }
-            val page: @Composable (Int) -> Unit = { index ->
-                PrivatePage(
-                    strip,
-                    prefs.doubleTapAnimSpeed.get(),
-                    load = {
-                        local?.let { library.local(it[index]) }
-                            ?: library.fetch(book, checkNotNull(pages)[index])
+            val focus = remember { FocusRequester() }
+            LaunchedEffect(settings) { if (!settings) focus.requestFocus() }
+            var point by remember { mutableStateOf(android.graphics.PointF(0.5f, 0.5f)) }
+            fun advance(delta: Int) {
+                scope.launch {
+                    val next = current + delta
+                    if (strip) {
+                        val distance = list.layoutInfo.viewportSize.height * 0.85f * delta
+                        if (list.scrollBy(distance) != 0f) return@launch
+                    } else if (next in slices.indices) {
+                        if (transition) pager.animateScrollToPage(next) else pager.scrollToPage(next)
+                        return@launch
+                    }
+                    ordered.getOrNull(position + delta)?.let { jump(it.url) }
+                }
+            }
+            val page: @Composable (Int) -> Unit = { display ->
+                val pair = slices.getOrNull(display) ?: slices.last()
+                val index = pair.first
+                key(pair, split, rotate, flip, reverse, mode) {
+                    PrivatePage(
+                        strip,
+                        config,
+                        load = {
+                            val bytes = local?.let { library.local(it[index]) }
+                                ?: library.fetch(book, checkNotNull(pages)[index])
+                            val data = Buffer().write(bytes)
+                            if ((split || rotate) && ImageUtil.isWideImage(data)) {
+                                if (rotate) {
+                                    ImageUtil.rotateImage(data, if (flip) -90f else 90f).readByteArray()
+                                } else {
+                                    withContext(Dispatchers.Main) { wide = wide + index }
+                                    val right = (mode != ReadingMode.LEFT_TO_RIGHT) xor pair.second xor reverse
+                                    val side = if (right) ImageUtil.Side.RIGHT else ImageUtil.Side.LEFT
+                                    ImageUtil.splitInHalf(data, side).readByteArray()
+                                }
+                            } else {
+                                bytes
+                            }
+                        },
+                        ready = { loaded[pair] = true },
+                        toggle = {
+                            val direction = if (mode == ReadingMode.RIGHT_TO_LEFT) -1 else 1
+                            when (navigator.getAction(point)) {
+                                NavigationRegion.MENU -> bars = !bars
+                                NavigationRegion.NEXT -> advance(1)
+                                NavigationRegion.PREV -> advance(-1)
+                                NavigationRegion.LEFT -> advance(-direction)
+                                NavigationRegion.RIGHT -> advance(direction)
+                            }
+                        },
+                    )
+                }
+            }
+            val paint = remember(gray, invert) {
+                val matrix = android.graphics.ColorMatrix()
+                if (gray) matrix.setSaturation(0f)
+                if (invert) {
+                    matrix.postConcat(
+                        android.graphics.ColorMatrix(
+                            floatArrayOf(
+                                -1f, 0f, 0f, 0f, 255f,
+                                0f, -1f, 0f, 0f, 255f,
+                                0f, 0f, -1f, 0f, 255f,
+                                0f, 0f, 0f, 1f, 0f,
+                            ),
+                        ),
+                    )
+                }
+                android.graphics.Paint().apply { colorFilter = android.graphics.ColorMatrixColorFilter(matrix) }
+            }
+            Box(
+                Modifier.fillMaxWidth(if (strip) 1f - padding.coerceIn(0, 25) / 50f else 1f)
+                    .focusRequester(focus)
+                    .onPreviewKeyEvent { key ->
+                        val event = key.nativeKeyEvent
+                        val step = when (event.keyCode) {
+                            android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> 1
+                            android.view.KeyEvent.KEYCODE_VOLUME_UP -> -1
+                            else -> 0
+                        }
+                        if (!byVolume || step == 0) return@onPreviewKeyEvent false
+                        if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+                            advance(if (volumeReverse) -step else step)
+                        }
+                        true
+                    }
+                    .focusable()
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val tap = awaitFirstDown(requireUnconsumed = false).position
+                            point = android.graphics.PointF(tap.x / size.width, tap.y / size.height)
+                        }
+                    }
+                    .drawWithContent {
+                        if (gray || invert) {
+                            drawIntoCanvas {
+                                val layer = it.nativeCanvas.saveLayer(null, paint)
+                                drawContent()
+                                it.nativeCanvas.restoreToCount(layer)
+                            }
+                        } else {
+                            drawContent()
+                        }
                     },
-                    ready = { loaded[index] = true },
-                    toggle = { bars = !bars },
-                )
+            ) {
+                when {
+                    strip -> LazyColumn(
+                        state = list,
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(if (mode == ReadingMode.WEBTOON) 0.dp else 8.dp),
+                    ) { items(count, key = { slices[it].toString() }) { page(it) } }
+                    mode == ReadingMode.VERTICAL -> VerticalPager(
+                        state = pager,
+                        key = { slices[it].toString() },
+                    ) { page(it) }
+                    else -> HorizontalPager(
+                        state = pager,
+                        reverseLayout = mode == ReadingMode.RIGHT_TO_LEFT,
+                        key = { slices[it].toString() },
+                    ) { page(it) }
+                }
             }
-            when {
-                strip -> LazyColumn(
-                    state = list,
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(if (mode == ReadingMode.WEBTOON) 0.dp else 8.dp),
-                ) { items(count) { page(it) } }
-                mode == ReadingMode.VERTICAL -> VerticalPager(state = pager) { page(it) }
-                else -> HorizontalPager(state = pager, reverseLayout = mode == ReadingMode.RIGHT_TO_LEFT) { page(it) }
+            PrivateDisplay(prefs, flags)
+            if (bars && count > 1) {
+                var drag by remember { mutableStateOf<Float?>(null) }
+                Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                    Column(Modifier.padding(horizontal = 12.dp)) {
+                        Slider(
+                            value = (drag ?: current.toFloat()).coerceIn(0f, (count - 1).toFloat()),
+                            onValueChange = { drag = it },
+                            valueRange = 0f..(count - 1).toFloat(),
+                            onValueChangeFinished = {
+                                val index = (drag?.toInt() ?: current).coerceIn(0, count - 1)
+                                drag = null
+                                scope.launch {
+                                    if (strip) list.scrollToItem(index) else pager.scrollToPage(index)
+                                }
+                            },
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                enabled = position > 0,
+                                onClick = { jump(ordered[position - 1].url) },
+                            ) { Text("Previous") }
+                            val pageNumber = (drag?.toInt() ?: current) + 1
+                            Text("$pageNumber / $count", Modifier.weight(1f))
+                            TextButton(
+                                enabled = position < ordered.lastIndex,
+                                onClick = { jump(ordered[position + 1].url) },
+                            ) { Text("Next") }
+                        }
+                    }
+                }
             }
-            if (bars || failedSave) {
+            if ((!bars && showNumber) || failedSave || (bars && count == 1)) {
                 Text(
                     if (failedSave) "Progress could not be saved" else "${current + 1} / $count",
                     Modifier.align(Alignment.BottomCenter).background(Color.Black).padding(10.dp),
@@ -155,7 +417,8 @@ internal fun PrivateReader(library: PrivateLibrary, book: PrivateBook, url: Stri
             Surface(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = back) { Icon(MaterialSymbols.AutoMirroredRounded.ArrowBack, "Back") }
-                    Text(chapter.name, maxLines = 2)
+                    Text(chapter.name, Modifier.weight(1f), maxLines = 2)
+                    TextButton(onClick = { settings = true }) { Text("Settings") }
                 }
             }
         }
@@ -165,13 +428,14 @@ internal fun PrivateReader(library: PrivateLibrary, book: PrivateBook, url: Stri
 @Composable
 private fun PrivatePage(
     strip: Boolean,
-    duration: Int,
+    config: ReaderPageImageView.Config,
     load: suspend () -> ByteArray,
     ready: () -> Unit,
     toggle: () -> Unit,
 ) {
     var retry by remember { mutableIntStateOf(0) }
-    key(retry) {
+    val tap by rememberUpdatedState(toggle)
+    key(retry, config) {
         var data by remember { mutableStateOf<Buffer?>(null) }
         var error by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
@@ -193,15 +457,13 @@ private fun PrivatePage(
             androidx.compose.ui.viewinterop.AndroidView(
                 factory = { context ->
                     ReaderPageImageView(context, isWebtoon = strip).apply {
-                        onViewClicked = toggle
+                        onViewClicked = { tap() }
                         onImageLoaded = ready
                         onImageLoadError = { error = true }
-                        val config = ReaderPageImageView.Config(zoomDuration = duration)
-                        val fit = SubsamplingScaleImageView.SCALE_TYPE_FIT_WIDTH
                         setImage(
                             source,
                             ImageUtil.isAnimatedAndSupported(source),
-                            if (strip) config.copy(minimumScaleType = fit) else config,
+                            config,
                         )
                     }
                 },

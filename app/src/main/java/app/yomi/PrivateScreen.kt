@@ -174,7 +174,12 @@ private fun PrivateContents(close: () -> Unit) {
     }
     val part = chapter
     if (book != null && part != null) {
-        PrivateReader(library, book, part, ::back)
+        androidx.compose.runtime.key(book.id, part) {
+            PrivateReader(library, book, part, ::back) {
+                chapter = it
+                reload()
+            }
+        }
         return
     }
 

@@ -54,7 +54,9 @@ internal fun ColumnScope.ReadingModePage(viewModel: ReaderSettingsViewModel) {
     }
 
     val viewer by viewModel.viewerFlow.collectAsState()
-    if (viewer is WebtoonViewer) {
+    val defaultMode by viewModel.preferences.defaultReadingMode.collectAsState()
+    val effective = if (readingMode == ReadingMode.DEFAULT) ReadingMode.fromPreference(defaultMode) else readingMode
+    if (viewer is WebtoonViewer || (viewer == null && effective.type is ReadingMode.ViewerType.Webtoon)) {
         WebtoonViewerSettings(viewModel)
     } else {
         PagerViewerSettings(viewModel)
