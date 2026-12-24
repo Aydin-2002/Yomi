@@ -5,5 +5,7 @@ import tachiyomi.domain.release.model.Release
 
 interface ReleaseService {
 
+    suspend fun published(repository: String, isFoss: Boolean): List<Release>
+
     suspend fun latest(arguments: GetApplicationRelease.Arguments): Release?
 }

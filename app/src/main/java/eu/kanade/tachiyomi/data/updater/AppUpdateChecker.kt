@@ -11,7 +11,10 @@ import tachiyomi.domain.release.interactor.GetApplicationRelease
 @Inject
 class AppUpdateChecker(
     private val getApplicationRelease: GetApplicationRelease,
+    private val releases: tachiyomi.domain.release.service.ReleaseService,
 ) {
+
+    suspend fun publishedVersions() = releases.published(GITHUB_REPO, isFossBuildType)
 
     suspend fun checkForUpdate(forceCheck: Boolean = false): GetApplicationRelease.Result {
         // Disable app update checks for older Android versions that we're going to drop support for

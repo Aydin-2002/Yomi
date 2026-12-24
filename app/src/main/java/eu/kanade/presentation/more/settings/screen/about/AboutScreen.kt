@@ -8,9 +8,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,9 +43,8 @@ import eu.kanade.tachiyomi.util.system.copyToClipboard
 import eu.kanade.tachiyomi.util.system.isFossBuildType
 import eu.kanade.tachiyomi.util.system.isNightlyBuildType
 import eu.kanade.tachiyomi.util.system.toast
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import logcat.LogPriority
@@ -54,7 +59,7 @@ import mihon.icons.simpleicons.SimpleIcons
 import mihon.icons.simpleicons.X
 import tachiyomi.core.common.Constants
 import tachiyomi.core.common.util.system.logcat
-import tachiyomi.domain.release.interactor.GetApplicationRelease
+import tachiyomi.domain.release.model.Release
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.LinkIcon
 import tachiyomi.presentation.core.components.ScrollbarLazyColumn
@@ -75,6 +80,49 @@ object AboutScreen : Screen() {
         val handleBack = LocalBackPress.current
         val navigator = LocalNavigator.currentOrThrow
         var isCheckingUpdates by remember { mutableStateOf(false) }
+        var versions by remember { mutableStateOf<List<Release>?>(null) }
+        versions?.let { available ->
+            AlertDialog(
+                onDismissRequest = { versions = null },
+                title = { Text("Yomi releases") },
+                text = {
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                        item { Text("Installed: ${BuildConfig.VERSION_NAME}") }
+                        if (available.isEmpty()) item { Text("No compatible APK found.") }
+                        items(available, key = { it.releaseLink }) { release ->
+                            val channel = if (release.prerelease) "Pre-release" else "Stable"
+                            val date = release.publishedAt.take(10)
+                            val label = release.version.removePrefix("v").substringBefore("-preview.")
+                            val filename = release.downloadLink.substringAfterLast('/')
+                            val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull {
+                                filename.contains(it, ignoreCase = true)
+                            } ?: "Universal"
+                            val availableUpdate = newerVersion(label, BuildConfig.VERSION_NAME)
+                            TextPreferenceWidget(
+                                title = "$label · $channel",
+                                subtitle = "$date · $abi" + if (availableUpdate) "" else " · View on GitHub",
+                                onPreferenceClick = {
+                                    if (availableUpdate) {
+                                        versions = null
+                                        navigator.push(
+                                            NewUpdateScreen(
+                                                versionName = release.version,
+                                                changelogInfo = release.info.ifBlank { "$channel · $date" },
+                                                releaseLink = release.releaseLink,
+                                                downloadLink = release.downloadLink,
+                                            ),
+                                        )
+                                    } else {
+                                        uriHandler.openUri(release.releaseLink)
+                                    }
+                                },
+                            )
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { versions = null }) { Text("Close") } },
+            )
+        }
         val crashLogUtil = remember { context.appGraph.crashLogUtil }
         val is24HourSystem = rememberIs24HourSystem()
 
@@ -126,21 +174,16 @@ object AboutScreen : Screen() {
                                 scope.launch {
                                     isCheckingUpdates = true
 
-                                    checkVersion(
-                                        context = context,
-                                        onAvailableUpdate = { result ->
-                                            val updateScreen = NewUpdateScreen(
-                                                versionName = result.release.version,
-                                                changelogInfo = result.release.info,
-                                                releaseLink = result.release.releaseLink,
-                                                downloadLink = result.release.downloadLink,
-                                            )
-                                            navigator.push(updateScreen)
-                                        },
-                                        onFinish = {
-                                            isCheckingUpdates = false
-                                        },
-                                    )
+                                    try {
+                                        versions = context.appGraph.updateChecker.publishedVersions()
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        context.toast(e.message)
+                                        logcat(LogPriority.ERROR, e)
+                                    } finally {
+                                        isCheckingUpdates = false
+                                    }
                                 }
                             }
                         },
@@ -219,37 +262,6 @@ object AboutScreen : Screen() {
         }
     }
 
-    /**
-     * Checks version and shows a user prompt if an update is available.
-     */
-    private suspend fun checkVersion(
-        context: Context,
-        onAvailableUpdate: (GetApplicationRelease.Result.NewUpdate) -> Unit,
-        onFinish: () -> Unit,
-    ) {
-        val updateChecker = context.appGraph.updateChecker
-        withContext(Dispatchers.Main) {
-            try {
-                when (val result = updateChecker.checkForUpdate(forceCheck = true)) {
-                    is GetApplicationRelease.Result.NewUpdate -> {
-                        onAvailableUpdate(result)
-                    }
-                    is GetApplicationRelease.Result.NoNewUpdate -> {
-                        context.toast(MR.strings.update_check_no_new_updates)
-                    }
-                    is GetApplicationRelease.Result.OsTooOld -> {
-                        context.toast(MR.strings.update_check_eol)
-                    }
-                }
-            } catch (e: Exception) {
-                context.toast(e.message)
-                logcat(LogPriority.ERROR, e)
-            } finally {
-                onFinish()
-            }
-        }
-    }
-
     fun getVersionName(withBuildDate: Boolean): String {
         return when {
             BuildConfig.DEBUG -> {
@@ -301,4 +313,16 @@ object AboutScreen : Screen() {
             BuildConfig.BUILD_TIME
         }
     }
+}
+
+internal fun newerVersion(candidate: String, installed: String): Boolean {
+    fun numbers(value: String) = value.removePrefix("v").substringBefore('-').split('.').map { it.toIntOrNull() }
+    val left = numbers(candidate)
+    val right = numbers(installed)
+    if (left.size != 3 || right.size != 3 || null in left || null in right) return false
+    for (index in left.indices) {
+        val result = checkNotNull(left[index]).compareTo(checkNotNull(right[index]))
+        if (result != 0) return result > 0
+    }
+    return false
 }

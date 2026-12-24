@@ -24,6 +24,31 @@ class ReleaseServiceImpl(
     private val json: Json,
 ) : ReleaseService {
 
+    override suspend fun published(repository: String, isFoss: Boolean): List<Release> = withContext(Dispatchers.IO) {
+        val entries = with(json) {
+            networkService.client
+                .newCall(GET("https://api.github.com/repos/$repository/releases?per_page=100"))
+                .awaitSuccess()
+                .parseAs<List<GithubRelease>>()
+        }
+        entries.asSequence()
+            .filter { !it.draft && it.publishedAt != null }
+            .sortedByDescending { it.publishedAt }
+            .mapNotNull { item ->
+                val url = getDownloadLink(item, isFoss) ?: return@mapNotNull null
+                if (!url.startsWith("https://github.com/$repository/releases/download/")) return@mapNotNull null
+                Release(
+                    version = item.version,
+                    info = item.info.orEmpty().substringBeforeLast("<!-->"),
+                    releaseLink = item.releaseLink,
+                    downloadLink = url,
+                    prerelease = item.prerelease,
+                    publishedAt = item.publishedAt.orEmpty(),
+                )
+            }
+            .toList()
+    }
+
     override suspend fun latest(arguments: GetApplicationRelease.Arguments): Release? {
         val release = withContext(Dispatchers.IO) {
             with(json) {

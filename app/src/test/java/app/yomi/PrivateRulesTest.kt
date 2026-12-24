@@ -1,11 +1,21 @@
 package app.yomi
 
+import eu.kanade.presentation.more.settings.screen.about.newerVersion
 import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import io.kotest.matchers.shouldBe
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Test
 
 class PrivateRulesTest {
+    @Test
+    fun updatesCompareNumericPartsAndPreventDowngrades() {
+        newerVersion("v1.99.10-preview.123.1", "1.99.5") shouldBe true
+        newerVersion("1.99.4", "1.99.5") shouldBe false
+        newerVersion("v1.99.5-preview.111.1", "1.99.5") shouldBe false
+        newerVersion("v2.0.0", "1.99.5") shouldBe true
+        newerVersion("unexpected", "1.99.5") shouldBe false
+    }
+
     private val book = PrivateBook("id", BackupManga(1, "/item"), emptyList())
 
     @Test

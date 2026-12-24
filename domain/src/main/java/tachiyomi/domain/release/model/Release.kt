@@ -8,4 +8,6 @@ data class Release(
     val info: String,
     val releaseLink: String,
     val downloadLink: String,
+    val prerelease: Boolean = false,
+    val publishedAt: String = "",
 )
