@@ -205,16 +205,16 @@ internal fun PrivateReader(
             val list = rememberLazyListState(start)
             val pager = rememberPagerState(initialPage = start) { count }
             var anchor by remember { mutableIntStateOf(start) }
-            val current by remember(strip) {
+            val current by remember(strip, count) {
                 derivedStateOf {
                     if (!strip) {
-                        pager.settledPage
+                        pager.settledPage.coerceIn(0, count - 1)
                     } else if (!list.canScrollForward &&
                         list.layoutInfo.visibleItemsInfo.lastOrNull()?.index == count - 1
                     ) {
                         count - 1
                     } else {
-                        list.firstVisibleItemIndex
+                        list.firstVisibleItemIndex.coerceIn(0, count - 1)
                     }
                 }
             }
