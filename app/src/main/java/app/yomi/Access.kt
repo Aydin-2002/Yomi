@@ -27,6 +27,8 @@ internal enum class LockKind(val label: String) {
 
 internal enum class LockAction { UNLOCK, SET, RECOVERY, DISABLE, DEVICE, FINGERPRINT }
 
+internal fun validSequence(value: String) = value.length == 5 && value.toSet() == "12345".toSet()
+
 internal object Access {
     private const val PIN = "entry"
     private const val RECOVERY = "recovery"
@@ -47,7 +49,21 @@ internal object Access {
 
     fun enabled(context: Context) = prefs(context).contains(PIN)
 
+    fun resetRequired(context: Context): Boolean {
+        val p = prefs(context)
+        if (!p.getBoolean("privateV2", false)) {
+            val previous =
+                p.contains(PATTERN) || p.contains(RECOVERY) ||
+                    java.io.File(context.noBackupFilesDir, "private-v1/index").exists()
+            p.edit().remove(PATTERN).remove("length").remove(RECOVERY)
+                .remove("$RECOVERY.kind").remove("$RECOVERY.salt").remove("$RECOVERY.pinLength")
+                .putBoolean("reEnroll", previous).putBoolean("privateV2", true).apply()
+        }
+        return p.getBoolean("reEnroll", false)
+    }
+
     fun tap(context: Context, index: Int): Boolean {
+        if (resetRequired(context)) return false
         val store = prefs(context)
         val token = store.getString(PATTERN, null) ?: return false
         if (enabled(context) && !authenticated) return false
@@ -55,9 +71,9 @@ internal object Access {
         if (now - lastTap > 10000) taps = ""
         lastTap = now
         val length = store.getInt("length", 0)
-        if (length !in 4..16) return false
+        if (length != 5) return false
         taps = (taps + index).takeLast(length)
-        if (taps.length != length) return false
+        if (!validSequence(taps)) return false
         val match = runCatching { VaultCrypto.matches(PATTERN, token, taps.toByteArray()) }.getOrDefault(false)
         if (match) taps = ""
         return match
@@ -114,7 +130,8 @@ internal object Access {
         val unlock = action == LockAction.UNLOCK
         val key = if (action == LockAction.RECOVERY) RECOVERY else PIN
         val p = prefs(activity)
-        val current = if (p.contains(key)) {
+        val initial = p.getString(key, null)
+        val current = if (initial != null) {
             LockKind.entries.find { it.name == p.getString("$key.kind", null) } ?: LockKind.PASSWORD
         } else {
             null
@@ -136,11 +153,25 @@ internal object Access {
                 if (authenticated) activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 revision.intValue++
             } else {
-                android.widget.Toast.makeText(activity, "Tab sequence saved", android.widget.Toast.LENGTH_SHORT).show()
+                android.widget.Toast.makeText(
+                    activity,
+                    "Private library access enabled",
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
             }
             taps = ""
             dialog.dismiss()
             done()
+        }
+        var verified = current == null
+        suspend fun checkInput(input: String): String? {
+            if (SystemClock.elapsedRealtime() < waitUntil) return "Please wait a moment."
+            val ok = withContext(Dispatchers.Default) { runCatching { verify(activity, key, input) }.getOrNull() }
+            if (ok != true) {
+                waitUntil = SystemClock.elapsedRealtime() + 2000L
+                return if (ok == false) "Incorrect ${current?.label}. Try again." else "Verification failed. Try again."
+            }
+            return null
         }
         val view = ComposeView(activity)
         dialog.setContentView(view)
@@ -156,13 +187,15 @@ internal object Access {
                     val started = androidx.lifecycle.Lifecycle.State.STARTED
                     if (unlock && canScan(activity) && activity.lifecycle.currentState.isAtLeast(started)) complete()
                 },
-                submit = { old, kind, value ->
+                verifyCurrent = { input -> checkInput(input).also { verified = it == null } },
+                submit = submit@{ old, kind, value ->
+                    if (!verified) checkInput(old)?.let { return@submit it }
                     if (SystemClock.elapsedRealtime() < waitUntil) {
                         "Please wait a moment."
                     } else {
                         val update = withContext(Dispatchers.Default) {
                             runCatching {
-                                if (current != null && !verify(activity, key, old)) return@runCatching null
+                                if (p.getString(key, null) != initial) return@runCatching null
                                 val edit = p.edit()
                                 when (action) {
                                     LockAction.UNLOCK -> {
@@ -190,7 +223,8 @@ internal object Access {
                                         edit.putInt("$key.pinLength", if (kind == LockKind.PIN) value.length else 0)
                                         edit.putString(key, VaultCrypto.token(key, derive(value, salt)))
                                         if (key == RECOVERY) {
-                                            require(pattern.matches(Regex("[1-5]{4,16}")))
+                                            require(validSequence(pattern))
+                                            edit.putBoolean("reEnroll", false)
                                             edit.putString(PATTERN, VaultCrypto.token(PATTERN, pattern.toByteArray()))
                                             edit.putInt("length", pattern.length)
                                         } else {
@@ -213,7 +247,7 @@ internal object Access {
                             null
                         } else {
                             waitUntil = SystemClock.elapsedRealtime() + 2000L
-                            "Could not verify or save. Try again."
+                            "Could not update lock settings. Reopen and try again."
                         }
                     }
                 },

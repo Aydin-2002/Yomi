@@ -10,6 +10,7 @@ import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.tachiyomi.core.security.PrivacyPreferences
 import eu.kanade.tachiyomi.core.security.SecurityPreferences
 import eu.kanade.tachiyomi.util.system.telemetryIncluded
+import kotlinx.coroutines.launch
 import mihon.app.di.appGraph
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
@@ -41,6 +42,8 @@ object SettingsSecurityScreen : SearchableSettings {
     ): Preference.PreferenceGroup {
         val context = LocalContext.current
         val navigation = cafe.adriel.voyager.navigator.LocalNavigator.current
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        val reset = app.yomi.Access.resetRequired(context)
         val authSupported = app.yomi.DeviceLock.supported(context)
         val revision = app.yomi.Access.revision.intValue
         val custom = remember(revision) { app.yomi.Access.enabled(context) }
@@ -55,10 +58,33 @@ object SettingsSecurityScreen : SearchableSettings {
                 },
                 Preference.PreferenceItem.TextPreference(
                     title = "Private library access",
-                    subtitle = "Configure tab sequence and recovery password",
+                    subtitle = if (reset) {
+                        "Access disabled after an update. Your data is preserved. " +
+                            "Confirm your device lock and set a new sequence and master lock."
+                    } else {
+                        "Set a five-tab sequence and private master lock."
+                    },
                     onClick = {
-                        app.yomi.Access.recording.value = ""
-                        navigation?.popUntilRoot()
+                        scope.launch {
+                            if (reset) {
+                                if (!authSupported) {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "Set an Android screen lock first.",
+                                        android.widget.Toast.LENGTH_LONG,
+                                    ).show()
+                                    return@launch
+                                }
+                                if (!app.yomi.DeviceLock.confirm(
+                                        context as androidx.fragment.app.FragmentActivity,
+                                    )
+                                ) {
+                                    return@launch
+                                }
+                            }
+                            app.yomi.Access.recording.value = ""
+                            navigation?.popUntilRoot()
+                        }
                     },
                 ),
                 Preference.PreferenceItem.ListPreference(

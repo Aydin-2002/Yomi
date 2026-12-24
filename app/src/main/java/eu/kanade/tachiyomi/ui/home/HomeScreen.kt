@@ -79,6 +79,16 @@ object HomeScreen : Screen() {
             key = TabNavigatorKey,
         ) { tabNavigator ->
             val recording by app.yomi.Access.recording
+            val accessContext = LocalContext.current
+            LaunchedEffect(accessContext) {
+                if (app.yomi.Access.resetRequired(accessContext)) {
+                    android.widget.Toast.makeText(
+                        accessContext,
+                        "Access settings changed. Review Security & privacy.",
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
             val privateOpen = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
             if (privateOpen.value) app.yomi.PrivateScreen { privateOpen.value = false }
             // Provide usable navigator to content screen
@@ -200,7 +210,15 @@ object HomeScreen : Screen() {
                 val index = TABS.indexOf(tab) + 1
                 val pattern = app.yomi.Access.recording.value
                 if (pattern != null) {
-                    app.yomi.Access.recording.value = (pattern + index).take(16)
+                    if (index in 1..5 && index.toString() !in pattern) {
+                        app.yomi.Access.recording.value = pattern + index
+                    } else {
+                        android.widget.Toast.makeText(
+                            context,
+                            "Use each tab only once.",
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
                 } else if (app.yomi.Access.tap(context, index)) {
                     openPrivate()
                 } else if (!selected) {

@@ -45,6 +45,7 @@ internal fun PatternPad(value: String, busy: Boolean, finished: () -> Unit, chan
                 down.consume()
                 val side = size.width.toFloat()
                 var path = ""
+                var previous = ""
                 var last = down.position
                 fun hit(point: Offset) {
                     val count = ceil((point - last).getDistance() / (side / 24f)).toInt().coerceIn(1, 100)
@@ -53,7 +54,10 @@ internal fun PatternPad(value: String, busy: Boolean, finished: () -> Unit, chan
                         val dot = (0..8).find { (pos - center(it, side)).getDistance() <= side / 10f }
                         if (dot != null) path = appendDot(path, dot)
                     }
-                    change(path)
+                    if (previous != path) {
+                        change(path)
+                        previous = path
+                    }
                     last = point
                     end = point
                 }

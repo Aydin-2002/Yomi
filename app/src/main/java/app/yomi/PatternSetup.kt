@@ -48,7 +48,10 @@ internal fun PatternSetup(pattern: String) {
             verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
         ) {
             Text("Private library access", style = MaterialTheme.typography.titleLarge)
-            Text("Tap the navigation tabs 4–16 times. Repeat the same sequence later to open your private library.")
+            Text(
+                "Tap all five tabs once each, in your preferred order. " +
+                    "Repeat that order later to open your private library.",
+            )
             val label = listOf("Library", "Updates", "History", "Browse", "More")
             val show = reveal && pattern.isNotEmpty()
             val suffix = if (show) " " + label[pattern.last().digitToInt() - 1] else ""
@@ -61,7 +64,7 @@ internal fun PatternSetup(pattern: String) {
                         Access.recording.value = null
                         Access.configure(activity, true, pattern)
                     },
-                    enabled = pattern.length in 4..16,
+                    enabled = validSequence(pattern),
                 ) { Text("Confirm") }
             }
         }

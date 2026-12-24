@@ -5,6 +5,12 @@ import org.junit.jupiter.api.Test
 
 class LockRulesTest {
     @Test
+    fun onlyFiveDistinctTabsAreAccepted() {
+        validSequence("13524") shouldBe true
+        listOf("13124", "1234", "123456", "02345", "11111").forEach { validSequence(it) shouldBe false }
+    }
+
+    @Test
     fun expiresExactlyOneDayAfterTheLastManualUnlock() {
         validWindow(4, 4, 100, 86_400_099) shouldBe true
         validWindow(4, 4, 100, 86_400_100) shouldBe false

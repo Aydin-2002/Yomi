@@ -46,6 +46,7 @@ internal fun LockPanel(
     pinLength: Int,
     cancel: () -> Unit,
     scanSuccess: () -> Unit,
+    verifyCurrent: suspend (String) -> String?,
     submit: suspend (String, LockKind, String) -> String?,
 ) {
     val context = LocalContext.current
@@ -55,7 +56,7 @@ internal fun LockPanel(
     val unlock = action == LockAction.UNLOCK
     val start = if (existing == null && setup) Step.CHOOSE else Step.CURRENT
     var step by remember { mutableStateOf(start) }
-    var old by remember { mutableStateOf("") }
+    val old = ""
     var value by remember { mutableStateOf("") }
     var first by remember { mutableStateOf("") }
     var kind by remember { mutableStateOf(existing ?: LockKind.PIN) }
@@ -83,9 +84,13 @@ internal fun LockPanel(
         error = ""
         when {
             step == Step.CURRENT && setup -> {
-                old = value
-                value = ""
-                step = Step.CHOOSE
+                busy = true
+                scope.launch {
+                    val issue = verifyCurrent(value)
+                    value = ""
+                    busy = false
+                    if (issue == null) step = Step.CHOOSE else error = issue
+                }
             }
             step == Step.CHOOSE -> step = Step.NEW
             step == Step.NEW -> {
@@ -108,8 +113,7 @@ internal fun LockPanel(
                         error = message
                         first = ""
                         value = ""
-                        old = ""
-                        step = start
+                        step = if (setup) Step.CHOOSE else start
                     }
                 }
             }
@@ -127,14 +131,18 @@ internal fun LockPanel(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Text(
-                    if (recovery) "Private library recovery" else "Yomi app lock",
+                    if (recovery) "Private library master lock" else "Yomi app lock",
                     color = MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
                     when (step) {
                         Step.CHOOSE -> "Choose a lock"
-                        Step.CURRENT -> "Enter your ${active.label}"
+                        Step.CURRENT -> if (recovery) {
+                            "Current private master ${active.label}"
+                        } else {
+                            "Enter your ${active.label}"
+                        }
                         Step.NEW -> "Set your ${active.label}"
                         Step.REPEAT -> "Confirm your ${active.label}"
                     },
@@ -166,7 +174,12 @@ internal fun LockPanel(
                     }
                     key(step) {
                         if (active == LockKind.PATTERN) {
-                            PatternPad(value, busy, { if (auto) next() }) { value = it }
+                            androidx.compose.foundation.layout.Box(
+                                Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                PatternPad(value, busy, { if (auto) next() }) { value = it }
+                            }
                         } else {
                             val pin = active == LockKind.PIN
                             OutlinedTextField(
@@ -195,6 +208,7 @@ internal fun LockPanel(
                         }
                     }
                 }
+                if (busy) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = cancel, enabled = !busy) { Text(if (unlock) "Exit" else "Cancel") }
