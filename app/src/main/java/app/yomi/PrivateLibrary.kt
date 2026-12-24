@@ -425,6 +425,16 @@ class PrivateLibrary(
         }
     }
 
+    // Called inside edit: copies must never share file ownership with the original title.
+    internal fun copyDestination(book: PrivateBook): PrivateBook {
+        require(book.pages.isEmpty() && book.info.isEmpty())
+        return book.copy(
+            id = UUID.randomUUID().toString(),
+            customCover = book.customCover?.let { store(local(it)) },
+            cover = null,
+        )
+    }
+
     internal suspend fun refresh(book: PrivateBook, target: Pair<Long, SManga>? = null): PrivateBook {
         val manga = book.manga
         val id = target?.first ?: manga.source

@@ -183,7 +183,7 @@ private fun PrivateContents(close: () -> Unit) {
     BackHandler { back() }
     if (migration.isNotEmpty()) {
         Box(Modifier.fillMaxSize().safeDrawingPadding()) {
-            PrivateMigration(library, migration) {
+            PrivateMigration(library, migration, single = selected != null) {
                 migration = emptyList()
                 selection = emptySet()
                 selected = null

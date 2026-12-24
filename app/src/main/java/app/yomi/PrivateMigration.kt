@@ -1,13 +1,24 @@
 package app.yomi
-
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -20,13 +31,17 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -34,9 +49,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import mihon.app.di.appGraph
 import mihon.feature.migration.list.search.SmartSourceSearchEngine
+import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.MoreVert
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import java.util.concurrent.atomic.AtomicInteger
 
-private data class Destination(val source: HttpSource, val item: SManga)
+private data class Destination(val source: HttpSource, val item: SManga, val latest: Float? = null)
 
 private suspend fun search(source: HttpSource, query: String): List<Destination> = withContext(Dispatchers.IO) {
     try {
@@ -50,68 +69,235 @@ private suspend fun search(source: HttpSource, query: String): List<Destination>
     }
 }
 
-// Use the ordinary matcher without creating an ordinary manga or writing search history.
-private suspend fun suggest(book: PrivateBook, sources: List<HttpSource>): Destination? = coroutineScope {
+private suspend fun Destination.inspect(): Destination = withContext(Dispatchers.IO) {
+    try {
+        withTimeoutOrNull(12000L) {
+            val data = source.getMangaUpdate(item, emptyList(), true, true)
+            copy(latest = data.chapters.maxOfOrNull { it.chapter_number }?.takeIf { it >= 0 })
+        } ?: this@inspect
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        this@inspect
+    }
+}
+
+private fun PrivateBook.latest() = manga.chapters.maxOfOrNull { it.chapterNumber }?.takeIf { it >= 0 }
+private fun Float?.label() = this?.toString()?.removeSuffix(".0") ?: "?"
+
+private class Plan {
+    var progress by mutableStateOf(true)
+    var categories by mutableStateOf(true)
+    var custom by mutableStateOf(true)
+    var delete by mutableStateOf(false)
+    var words by mutableStateOf("")
+    var matched by mutableStateOf(false)
+    var newer by mutableStateOf(false)
+    var advanced by mutableStateOf(false)
+    var highest by mutableStateOf(false)
+}
+
+private suspend fun suggest(book: PrivateBook, sources: List<HttpSource>, plan: Plan): Destination? = coroutineScope {
     val matcher = SmartSourceSearchEngine(null)
     val title = book.manga.title
-    val pool = sources.filterNot { it.id == book.manga.source }
-    val replies = Channel<List<Destination>>(3)
-    val next = AtomicInteger()
-    val workers = List(minOf(3, pool.size)) {
-        launch {
-            while (true) {
-                val source = pool.getOrNull(next.getAndIncrement()) ?: break
-                replies.send(search(source, title))
+    val term = (title + " " + plan.words).trim()
+    var best: Destination? = null
+    var score = 0.65
+    for (group in sources.filterNot { it.id == book.manga.source }.chunked(3)) {
+        val hits = group.map { host ->
+            async {
+                val results = search(host, term).ifEmpty {
+                    if (plan.advanced) search(host, title.split(" ").take(3).joinToString(" ")) else emptyList()
+                }
+                results.maxByOrNull { matcher.titleScore(title, it.item.title) }
+            }
+        }.awaitAll()
+        for (hit in hits.filterNotNull()) {
+            val rank = matcher.titleScore(title, hit.item.title)
+            if (rank < 0.65) continue
+            if (plan.highest) {
+                val candidate = hit.inspect()
+                if (best == null || (candidate.latest ?: -1f) > (best?.latest ?: -1f)) best = candidate
+            } else if (rank >= 0.85) {
+                return@coroutineScope hit.inspect()
+            } else if (rank > score) {
+                best = hit
+                score = rank
             }
         }
     }
-    var score = 0.65
-    var best: Destination? = null
-    try {
-        withTimeoutOrNull(15_000L) {
-            for (i in pool.indices) {
-                for (choice in replies.receive()) {
-                    val rank = matcher.titleScore(title, choice.item.title)
-                    if (rank >= score) {
-                        best = choice
-                        score = rank
+    if (plan.highest) best else best?.inspect()
+}
+
+@Composable
+private fun Choice(label: String, value: Boolean, change: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable {
+            change(!value)
+        }.padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(value, null)
+        Text(label, Modifier.padding(start = 12.dp))
+    }
+}
+
+@Composable
+private fun Sources(
+    initial: List<HttpSource>,
+    next: (List<HttpSource>) -> Unit,
+) {
+    var ordered by remember(initial) { mutableStateOf(initial) }
+    var excluded by remember { mutableStateOf(emptySet<Long>()) }
+    val list = rememberLazyListState()
+    val state = rememberReorderableLazyListState(list, PaddingValues(0.dp)) { from, to ->
+        val items = ordered.toMutableList()
+        items.add(to.index, items.removeAt(from.index))
+        ordered = items
+    }
+    Column {
+        Row {
+            TextButton(onClick = { excluded = emptySet() }) { Text("Select all") }
+            TextButton(onClick = { excluded = ordered.map { it.id }.toSet() }) { Text("Clear") }
+        }
+        LazyColumn(Modifier.weight(1f), state = list) {
+            items(ordered, key = { it.id }) { host ->
+                ReorderableItem(state, host.id) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(host.id !in excluded, {
+                            excluded = if (it) excluded - host.id else excluded + host.id
+                        })
+                        Text(host.name, Modifier.weight(1f))
+                        Text(host.lang.uppercase())
+                        Text("☰", Modifier.draggableHandle().padding(16.dp))
                     }
                 }
-                if (score >= 0.85) break
             }
         }
-    } finally {
-        workers.forEach { it.cancel() }
-        replies.cancel()
+        Button(
+            onClick = { next(ordered.filterNot { it.id in excluded }) },
+            enabled = ordered.size > excluded.size,
+            modifier = Modifier.align(Alignment.End),
+        ) { Text("Continue") }
     }
-    best
+}
+
+@Composable
+private fun Configure(plan: Plan, next: () -> Unit) {
+    LazyColumn {
+        item {
+            Text("Data to migrate", style = MaterialTheme.typography.titleLarge)
+            Choice("Chapters", plan.progress) { plan.progress = it }
+            Choice("Categories", plan.categories) { plan.categories = it }
+            Choice("Custom cover", plan.custom) { plan.custom = it }
+            Choice("Delete original downloads after moving", plan.delete) { plan.delete = it }
+            OutlinedTextField(plan.words, { plan.words = it }, label = { Text("Additional keywords (optional)") })
+            Choice("Hide entries without a match", plan.matched) { plan.matched = it }
+            Choice("Hide entries without newer chapters", plan.newer) { plan.newer = it }
+            Text(
+                "The next options can slow searches and trigger source restrictions.",
+                color = MaterialTheme.colorScheme.error,
+            )
+            Choice("Advanced search mode", plan.advanced) { plan.advanced = it }
+            Choice("Match based on chapter number", plan.highest) { plan.highest = it }
+            Button(onClick = next, modifier = Modifier.fillMaxWidth()) { Text("Continue") }
+        }
+    }
+}
+
+@Composable
+private fun Target(library: PrivateLibrary, choice: Destination) {
+    val entry = remember(choice) {
+        val item = choice.item
+        PrivateBook(
+            "${choice.source.id}:${item.url}",
+            BackupManga(choice.source.id, item.url, title = item.title, thumbnailUrl = item.thumbnail_url),
+            emptyList(),
+        )
+    }
+    PrivateCover(library, entry, Modifier.fillMaxWidth())
+    Text(choice.item.title, maxLines = 2)
+}
+
+@Composable
+private fun Manual(
+    library: PrivateLibrary,
+    book: PrivateBook,
+    sources: List<HttpSource>,
+    choose: (Destination) -> Unit,
+) {
+    var query by remember { mutableStateOf(book.manga.title) }
+    var only by remember { mutableStateOf(false) }
+    val results = remember(query) { mutableStateMapOf<Long, List<Destination>>() }
+    LaunchedEffect(query) {
+        if (query.isBlank()) return@LaunchedEffect
+        kotlinx.coroutines.delay(350)
+        val next = AtomicInteger()
+        repeat(minOf(sources.size, 3)) {
+            launch {
+                while (true) {
+                    val host = sources.getOrNull(next.getAndIncrement()) ?: break
+                    results[host.id] = search(host, query.trim())
+                }
+            }
+        }
+    }
+    OutlinedTextField(query, {
+        query = it
+    }, singleLine = true, label = { Text("Search manually") }, modifier = Modifier.fillMaxWidth())
+    Choice("Has results", only) { only = it }
+    if (results.size < sources.size && query.isNotBlank()) LinearProgressIndicator(Modifier.fillMaxWidth())
+    LazyColumn {
+        items(sources.filter { !only || !results[it.id].isNullOrEmpty() }, key = { it.id }) { host ->
+            Text(
+                "${host.name} · ${host.lang}",
+                Modifier.padding(vertical = 12.dp),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            val itemsForSource = results[host.id]
+            when {
+                itemsForSource == null -> Text("Searching…")
+                itemsForSource.isEmpty() -> Text("No results found")
+                else -> LazyRow {
+                    items(itemsForSource) { candidate ->
+                        Column(Modifier.width(112.dp).clickable { choose(candidate) }.padding(4.dp)) {
+                            Target(library, candidate)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
 internal fun PrivateMigration(
     library: PrivateLibrary,
     books: List<PrivateBook>,
+    single: Boolean,
     close: () -> Unit,
 ) {
     val graph = LocalContext.current.appGraph
+    val plan = remember { Plan() }
     val choices = remember { mutableStateMapOf<String, Destination>() }
     val statuses = remember { mutableStateMapOf<String, String>() }
+    val ignored = remember { mutableStateMapOf<String, Boolean>() }
+    var available by remember { mutableStateOf(emptyList<HttpSource>()) }
     var sources by remember { mutableStateOf(emptyList<HttpSource>()) }
+    var stage by remember { mutableStateOf(0) }
     var manual by remember { mutableStateOf<PrivateBook?>(null) }
-    var source by remember { mutableStateOf<HttpSource?>(null) }
-    var query by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf(emptyList<Destination>()) }
     var applying by remember { mutableStateOf(emptySet<String>()) }
     var confirm by remember { mutableStateOf(emptySet<String>()) }
-    var searching by remember { mutableStateOf(false) }
+    var copyOnly by remember { mutableStateOf(false) }
     val busy = applying.isNotEmpty()
-    val current = manual
-
     fun back() {
         when {
             busy -> return
-            source != null -> source = null
-            manual != null -> manual = null
+            manual != null -> {
+                manual = null
+                if (single && choices.isEmpty()) stage = 0
+            }
+            stage == 1 -> stage = 0
             else -> close()
         }
     }
@@ -121,29 +307,25 @@ internal fun PrivateMigration(
         val languages = prefs.enabledLanguages.get()
         val excluded = prefs.disabledSources.get()
         val pins = prefs.pinnedSources.get()
-        sources = graph.sourceManager.getOnlineSources()
+        available = graph.sourceManager.getOnlineSources()
             .filter { it.lang in languages && it.id.toString() !in excluded }
             .sortedWith(compareBy<HttpSource> { it.id.toString() !in pins }.thenBy { it.name.lowercase() })
+    }
+    LaunchedEffect(stage) {
+        if (stage != 2 || single) return@LaunchedEffect
         for (book in books) {
-            if (book.id in choices) continue
-            statuses[book.id] = "Searching…"
-            val pick = withContext(Dispatchers.Default) { suggest(book, sources) }
-            if (book.id !in choices) {
-                if (pick != null) choices[book.id] = pick
-                statuses[book.id] = if (pick == null) "No match" else ""
+            val id = book.id
+            if (id in choices || id in ignored) continue
+            statuses[id] = "Searching…"
+            val pick = withContext(Dispatchers.Default) { suggest(book, sources, plan) }
+            if (id !in choices && id !in ignored) {
+                if (pick != null) choices[id] = pick
+                statuses[id] = if (pick == null) "No match" else ""
             }
         }
     }
-    LaunchedEffect(source, query) {
-        results = emptyList()
-        val selected = source ?: return@LaunchedEffect
-        searching = true
-        kotlinx.coroutines.delay(350)
-        if (query.isNotBlank()) results = search(selected, query.trim())
-        searching = false
-    }
     LaunchedEffect(applying) {
-        if (applying.isEmpty()) return@LaunchedEffect
+        if (!busy) return@LaunchedEffect
         for (id in applying) {
             val choice = choices[id] ?: continue
             statuses[id] = "Migrating…"
@@ -151,88 +333,164 @@ internal fun PrivateMigration(
                 withContext(Dispatchers.IO) {
                     val target = choice.source.id to choice.item
                     val original = library.snapshot().books.single { it.id == id }
-                    val moved = library.refresh(original, target)
+                    val seed = if (copyOnly || plan.delete) {
+                        original.copy(
+                            pages = emptyMap(),
+                            info = emptyMap(),
+                            archives = emptySet(),
+                        )
+                    } else {
+                        original
+                    }
+                    if (!plan.progress) {
+                        seed.manga.history = emptyList()
+                        seed.manga.chapters.forEach {
+                            it.read = false
+                            it.bookmark = false
+                            it.lastPageRead = 0L
+                        }
+                    }
+                    val result = library.refresh(seed, target)
+                    val moved = result.copy(
+                        groups = if (plan.categories) result.groups else emptySet(),
+                        customCover = if (plan.custom) result.customCover else null,
+                    )
                     library.edit { old ->
                         val before = books.single { it.id == id }
                         val active = old.books.single { it.id == id }
                         check(active.manga.source == before.manga.source && active.manga.url == before.manga.url)
                         check(active.pages == before.pages && active.pending == null)
                         check(old.books.none { it.manga.source == target.first && it.manga.url == target.second.url })
-                        old.replace(moved)
+                        old.replace(if (copyOnly) library.copyDestination(moved) else moved)
                     }
                 }
-                statuses[id] = "Migrated"
-            } catch (e: CancellationException) {
+                statuses[id] = if (copyOnly) "Copied" else "Migrated"
+            } catch (
+                e: CancellationException,
+            ) {
                 throw e
-            } catch (e: MoveIssue) {
+            } catch (
+                e: MoveIssue,
+            ) {
                 statuses[id] = e.detail
-            } catch (_: Exception) {
-                statuses[id] = "Could not migrate. Check destination and chapter numbers."
+            } catch (
+                _: Exception,
+            ) {
+                statuses[id] = "Could not transfer. Check the destination and chapter numbers."
             }
         }
         applying = emptySet()
     }
     if (confirm.isNotEmpty()) {
-        PrivatePrompt(
-            "Migrate ${confirm.size} titles?",
-            "Only selected matches will be moved. Check the destination for each title.",
-            "Migrate",
-            { confirm = emptySet() },
-        ) {
+        val verb = if (copyOnly) "Copy" else "Migrate"
+        val warning = when {
+            copyOnly -> "The original and its downloads will stay in this library."
+            plan.delete -> "Original downloads will be removed after successful migration."
+            else -> "Check the selected destinations before moving."
+        }
+        PrivatePrompt("$verb ${confirm.size} titles?", warning, verb, { confirm = emptySet() }) {
             applying = confirm
             confirm = emptySet()
         }
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        Row {
+        val current = manual
+        val shown = books.filter {
+            val pick = choices[it.id]
+            it.id !in ignored && (!plan.matched || pick != null) &&
+                (!plan.newer || (pick?.latest ?: -1f) > (it.latest() ?: -1f))
+        }
+        val completed = setOf("Migrated", "Copied")
+        val ready = shown.map { it.id }.filter { it in choices && statuses[it] !in completed }.toSet()
+        Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = ::back, enabled = !busy) { Text("Back") }
-            if (current == null) {
-                val ready = choices.keys.filter { statuses[it] != "Migrated" }.toSet()
-                TextButton(onClick = { confirm = ready }, enabled = !busy && ready.isNotEmpty()) {
-                    Text("Migrate all (${ready.size})")
-                }
+            if (current == null && stage == 2) {
+                Text("Migration (${choices.size}/${books.size})", Modifier.weight(1f))
+                TextButton(onClick = {
+                    copyOnly = true
+                    confirm = ready
+                }, enabled = !busy && ready.isNotEmpty()) { Text("Copy all") }
+                TextButton(onClick = {
+                    copyOnly = false
+                    confirm = ready
+                }, enabled = !busy && ready.isNotEmpty()) { Text("Migrate all") }
             }
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (current != null) {
-            Text(current.manga.title)
-            if (source == null) {
-                LazyColumn {
-                    items(sources, key = { it.id }) { host ->
-                        TextButton(onClick = {
-                            query = current.manga.title
-                            source = host
-                        }) { Text("${host.name} (${host.lang})") }
-                    }
-                }
-            } else {
-                OutlinedTextField(query, { query = it }, label = { Text("Search") }, singleLine = true)
-                if (searching) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (!searching && results.isEmpty()) Text("No results")
-                LazyColumn {
-                    items(results) { result ->
-                        TextButton(onClick = {
-                            choices[current.id] = result
-                            statuses[current.id] = ""
-                            manual = null
-                            source = null
-                        }) { Text(result.item.title) }
-                    }
-                }
+        when {
+            stage == 0 -> Sources(available) { picked ->
+                sources = picked
+                stage = if (single) 2 else 1
+                if (single) manual = books.single()
             }
-        } else {
-            LazyColumn {
-                items(books, key = { it.id }) { book ->
-                    val choice = choices[book.id]
-                    val status = statuses[book.id] ?: "Waiting"
-                    Text(book.manga.title, style = MaterialTheme.typography.titleMedium)
-                    if (choice != null) Text("${choice.source.name} · ${choice.item.title}")
-                    if (status.isNotEmpty()) Text(status)
-                    if (status != "Migrated") {
-                        Row {
-                            TextButton(onClick = { manual = book }, enabled = !busy) { Text("Manual search") }
-                            if (choice != null) {
-                                TextButton(onClick = { confirm = setOf(book.id) }, enabled = !busy) { Text("Migrate") }
+            stage == 1 -> Configure(plan) { stage = 2 }
+            current != null -> Manual(library, current, sources) { result ->
+                choices[current.id] = result
+                statuses[current.id] = ""
+                manual = null
+            }
+            else -> LazyColumn {
+                items(shown, key = { it.id }) { book ->
+                    val id = book.id
+                    val pick = choices[id]
+                    val status = statuses[id] ?: "Waiting"
+                    val host by androidx.compose.runtime.produceState("", id) {
+                        value = graph.sourceManager.getOrStub(book.manga.source).name
+                    }
+                    LaunchedEffect(pick) {
+                        if (pick != null && pick.latest == null) {
+                            val inspected = pick.inspect()
+                            if (choices[id] == pick && inspected.latest != null) choices[id] = inspected
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            PrivateCover(library, book, Modifier.fillMaxWidth())
+                            Text(book.manga.title, maxLines = 2)
+                            Text(host)
+                            Text("Latest: ${book.latest().label()}")
+                        }
+                        Text(" → ")
+                        Column(Modifier.weight(1f)) {
+                            if (pick != null) {
+                                Target(library, pick)
+                                Text(pick.source.name)
+                                Text("Latest: ${pick.latest.label()}")
+                            }
+                            if (status.isNotBlank()) Text(status)
+                        }
+                        if (status !in completed) {
+                            var menu by remember { mutableStateOf(false) }
+                            Box {
+                                IconButton(onClick = { menu = true }, enabled = !busy) {
+                                    Icon(MaterialSymbols.Rounded.MoreVert, "Actions")
+                                }
+                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                    DropdownMenuItem(text = { Text("Search manually") }, onClick = {
+                                        menu = false
+                                        manual = book
+                                    })
+                                    DropdownMenuItem(text = { Text("Don't migrate") }, onClick = {
+                                        menu = false
+                                        ignored[id] = true
+                                        choices.remove(id)
+                                    })
+                                    if (pick != null) {
+                                        DropdownMenuItem(text = { Text("Migrate now") }, onClick = {
+                                            menu = false
+                                            copyOnly = false
+                                            confirm = setOf(id)
+                                        })
+                                        DropdownMenuItem(text = { Text("Copy now") }, onClick = {
+                                            menu = false
+                                            copyOnly = true
+                                            confirm = setOf(id)
+                                        })
+                                    }
+                                }
                             }
                         }
                     }
