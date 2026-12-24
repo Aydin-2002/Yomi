@@ -199,7 +199,12 @@ internal fun PrivateRemove(count: Int, cancel: () -> Unit, apply: (Boolean, Bool
 }
 
 @Composable
-internal fun PrivateAssign(groups: List<String>, cancel: () -> Unit, apply: (Set<String>, Set<String>) -> Unit) {
+internal fun PrivateAssign(
+    groups: List<String>,
+    cancel: () -> Unit,
+    importing: Boolean = false,
+    apply: (Set<String>, Set<String>) -> Unit,
+) {
     var add by remember { mutableStateOf(emptySet<String>()) }
     var remove by remember { mutableStateOf(emptySet<String>()) }
     AlertDialog(
@@ -207,18 +212,22 @@ internal fun PrivateAssign(groups: List<String>, cancel: () -> Unit, apply: (Set
         title = { Text(ASSIGN) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (groups.isEmpty()) Text("Create a category in More first.")
+                if (importing) {
+                    Text("Select categories or leave them empty for Default.")
+                } else if (groups.isEmpty()) {
+                    Text("Create a category in More first.")
+                }
                 groups.forEach { group ->
                     val state = when (group) {
                         in add -> "Add"
                         in remove -> "Remove"
-                        else -> "Unchanged"
+                        else -> if (importing) "Select" else "Unchanged"
                     }
                     TextButton(onClick = {
                         when (group) {
                             in add -> {
                                 add = add - group
-                                remove = remove + group
+                                if (!importing) remove = remove + group
                             }
                             in remove -> remove = remove - group
                             else -> add = add + group

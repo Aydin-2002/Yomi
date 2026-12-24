@@ -86,6 +86,7 @@ private fun PrivateContents(close: () -> Unit) {
     var shelf by remember { mutableStateOf(Shelf()) }
     var selected by remember { mutableStateOf<String?>(null) }
     var chapter by remember { mutableStateOf<String?>(null) }
+    val views = remember { mutableMapOf<String?, PrivateOptions>() }
     var group by remember { mutableStateOf<String?>(null) }
     var screen by remember { mutableStateOf(PRIVATE_HOME) }
     var dialog by remember { mutableStateOf("") }
@@ -179,16 +180,17 @@ private fun PrivateContents(close: () -> Unit) {
                 "Earlier backups are unchanged.",
             "Move",
             { dialog = "" },
-        ) {
+        ) { dialog = "Choose categories" }
+        "Choose categories" -> PrivateAssign(shelf.groups, { dialog = "" }, importing = true) { groups, _ ->
             val chosen = public?.books.orEmpty().filter { it.id.toString() in selection }
             selection = emptySet()
             public = null
-            group = null
+            group = groups.firstOrNull()
             dialog = ""
             run {
                 for (entry in chosen) {
                     currentCoroutineContext().ensureActive()
-                    library.hide(entry.manga)
+                    library.hide(entry.manga, groups)
                 }
             }
         }
@@ -330,10 +332,10 @@ private fun PrivateContents(close: () -> Unit) {
                     },
                     open = { if (!busy) selected = it },
                     refresh = {
-                        val active = group
+                        val active = shelf.category(group)
                         run {
                             val entries = library.snapshot().books.filter {
-                                it.pending == null && !it.archived && (active == null || active in it.groups)
+                                it.pending == null && it.belongsTo(active)
                             }
                             for (entry in entries) {
                                 currentCoroutineContext().ensureActive()
@@ -359,6 +361,8 @@ private fun PrivateContents(close: () -> Unit) {
                         }
                     },
                     updating = busy,
+                    options = views.getOrPut(shelf.category(group)) { PrivateOptions() },
+                    selectAll = { if (!busy) selection = it },
                 )
                 book.pending != null -> {
                     Text("Move incomplete. The ordinary copy may still be visible.", Modifier.padding(16.dp))
@@ -408,11 +412,32 @@ private fun PrivateContents(close: () -> Unit) {
                     book,
                     queue,
                     read = { chapter = it },
-                    delete = { url ->
+                    change = { urls, action ->
                         run {
                             library.edit { old ->
                                 val current = old.books.single { it.id == book.id }
-                                old.replace(current.copy(pages = current.pages - url))
+                                if (action == "Delete") {
+                                    old.replace(
+                                        current.copy(
+                                            pages = current.pages - urls,
+                                            info = current.info - urls,
+                                            archives = current.archives - urls,
+                                        ),
+                                    )
+                                } else {
+                                    current.manga.chapters.filter { it.url in urls }.forEach { part ->
+                                        when (action) {
+                                            "Read" -> part.read = true
+                                            "Unread" -> {
+                                                part.read = false
+                                                part.lastPageRead = 0
+                                            }
+                                            "Bookmark" -> part.bookmark = true
+                                            "Unbookmark" -> part.bookmark = false
+                                        }
+                                    }
+                                    old
+                                }
                             }
                         }
                     },

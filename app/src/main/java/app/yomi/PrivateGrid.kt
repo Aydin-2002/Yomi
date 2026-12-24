@@ -101,11 +101,13 @@ internal fun PrivateGrid(
     open: (String) -> Unit,
     refresh: () -> Unit,
     updating: Boolean,
+    options: PrivateOptions,
+    selectAll: (Set<String>) -> Unit,
 ) {
     var category by remember(public) { mutableStateOf<Long?>(null) }
-    val books = remember(shelf, group) {
-        shelf.books.filter { !it.archived && (group == null || group in it.groups) }
-            .sortedBy { it.manga.title.lowercase() }
+    val activeGroup = shelf.category(group)
+    val books = remember(shelf, activeGroup, options.query, options.filters, options.sort, options.reverse) {
+        shelf.visible(activeGroup, options)
     }
     val regular = remember(public, category) {
         val id = category
@@ -124,18 +126,24 @@ internal fun PrivateGrid(
                 if (active) HorizontalDivider(Modifier.width(48.dp), 3.dp, MaterialTheme.colorScheme.primary)
             }
         }
-        tab("All", if (public == null) group == null else category == null) {
-            if (public == null) choose(null) else category = null
-        }
         if (public != null) {
+            tab("All", category == null) { category = null }
             public.categories.forEach { item ->
                 tab(if (item.isSystemCategory) "Default" else item.name, category == item.id) { category = item.id }
             }
         } else {
-            shelf.groups.forEach { item -> tab(item, group == item) { choose(item) } }
+            val visible = shelf.books.filterNot { it.archived }
+            val defaults = visible.count { it.groups.isEmpty() }
+            if (defaults > 0) tab("Default ($defaults)", activeGroup == null) { choose(null) }
+            shelf.groups.forEach { item ->
+                tab("$item (${visible.count { item in it.groups }})", activeGroup == item) { choose(item) }
+            }
         }
     }
     val count = if (public == null) books.size else regular.size
+    if (public == null) {
+        PrivateControls(options, count, false) { selectAll(books.mapTo(mutableSetOf()) { it.id }) }
+    }
     PullRefresh(
         refreshing = updating,
         enabled = public == null && selection.isEmpty() && !updating,
@@ -144,7 +152,11 @@ internal fun PrivateGrid(
     ) {
         key(group, category, public != null) {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(104.dp),
+                columns = if (public != null || options.columns == 0) {
+                    GridCells.Adaptive(104.dp)
+                } else {
+                    GridCells.Fixed(options.columns)
+                },
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -176,6 +188,25 @@ internal fun PrivateGrid(
                             Modifier.border(3.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.extraSmall)
                         } else {
                             Modifier
+                        }
+                        if (options.columns == 1) {
+                            Row(
+                                border.fillMaxWidth().combinedClickable(
+                                    onClick = { if (selection.isEmpty()) open(book.id) else toggle(book.id) },
+                                    onLongClick = { toggle(book.id) },
+                                ).padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                PrivateCover(library, book, Modifier.width(52.dp))
+                                Column(Modifier.padding(start = 12.dp)) {
+                                    Text(book.manga.title, style = MaterialTheme.typography.titleMedium)
+                                    val unread = book.manga.chapters.count { !it.read }
+                                    Text("$unread unread · ${book.pages.size} downloaded")
+                                    if (book.pending != null) Text("Retry move")
+                                    if (book.failed) Text("Update failed")
+                                }
+                            }
+                            return@items
                         }
                         Box(
                             border.combinedClickable(

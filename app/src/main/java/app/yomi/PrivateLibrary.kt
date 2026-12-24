@@ -55,6 +55,7 @@ internal data class PrivateBook(
     val pending: Long? = null,
     val failed: Boolean = false,
     val cover: String? = null,
+    val lastUpdate: Long = 0,
     val archived: Boolean = false,
     val archives: Set<String> = emptySet(),
     val info: Map<String, String> = emptyMap(),
@@ -204,7 +205,7 @@ class PrivateLibrary(
         check(info == null || found)
     }
 
-    internal suspend fun hide(manga: Manga): Shelf = writer.withLock {
+    internal suspend fun hide(manga: Manga, groups: Set<String>): Shelf = writer.withLock {
         val shelf = read()
         require(manga.favorite && shelf.books.none { it.manga.url == manga.url && it.manga.source == manga.source })
         val source = source(manga.source)
@@ -247,6 +248,7 @@ class PrivateLibrary(
                 null
             },
             pending = manga.id,
+            groups = groups.intersect(shelf.groups.toSet()),
             archives = archives,
             info = info,
         )
@@ -479,6 +481,7 @@ class PrivateLibrary(
         manga.chapters = entries + retained.filterKeys { it !in urls }.values
         return book.copy(
             failed = false,
+            lastUpdate = System.currentTimeMillis(),
             pages = downloadsByUrl,
             archives = book.archives.mapTo(mutableSetOf()) { remapped[it] ?: it },
             info = book.info.mapKeys { remapped[it.key] ?: it.key },

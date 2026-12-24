@@ -1,6 +1,7 @@
 package app.yomi
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,12 +11,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -97,79 +98,118 @@ internal fun PrivateDetails(
     book: PrivateBook,
     queue: PrivateQueue,
     read: (String) -> Unit,
-    delete: (String) -> Unit,
+    change: (Set<String>, String) -> Unit,
 ) {
     var selected by remember { mutableStateOf(emptySet<String>()) }
     fun toggle(url: String) {
         selected = if (url in selected) selected - url else selected + url
     }
     BackHandler(selected.isNotEmpty()) { selected = emptySet() }
-    LazyColumn(Modifier.fillMaxSize()) {
-        item {
-            Row(
-                Modifier.fillMaxWidth().padding(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PrivateCover(library, book, Modifier.width(110.dp))
-                Column {
-                    Text(book.manga.title, style = MaterialTheme.typography.titleLarge)
-                    book.manga.author?.let { Text(it) }
-                    Text("${book.manga.chapters.size} chapters", style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        }
-        if (selected.isNotEmpty()) {
-            item {
-                Surface(Modifier.fillMaxWidth()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { selected = emptySet() }) { Text("Cancel") }
-                        TextButton(onClick = {
-                            selected.forEach { if (it !in book.pages) queue.add(PrivateTask(book.id, it)) }
-                            selected = emptySet()
-                        }) { Text("Download (${selected.size})") }
-                    }
-                }
-            }
-        }
-        items(book.manga.chapters, key = { it.url }) { part ->
-            val task = PrivateTask(book.id, part.url)
-            val readProgress = part.lastPageRead.takeIf { !part.read && it > 0 }?.let { "Page ${it + 1}" }
-            MangaChapterListItem(
-                title = part.name,
-                date = part.dateUpload.takeIf { it > 0 }?.let {
-                    java.text.DateFormat.getDateInstance().format(java.util.Date(it))
-                },
-                readProgress = readProgress,
-                scanlator = part.scanlator,
-                read = part.read,
-                bookmark = part.bookmark,
-                selected = part.url in selected,
-                downloadIndicatorEnabled = true,
-                downloadStateProvider = {
-                    when {
-                        part.url in book.pages -> Download.State.DOWNLOADED
-                        task == queue.tasks.firstOrNull() && !queue.paused -> Download.State.DOWNLOADING
-                        task in queue.tasks -> Download.State.QUEUE
-                        task in queue.failed -> Download.State.ERROR
-                        else -> Download.State.NOT_DOWNLOADED
-                    }
-                },
-                downloadProgressProvider = { if (task == queue.tasks.firstOrNull()) queue.progress else 0 },
-                chapterSwipeStartAction = LibraryPreferences.ChapterSwipeAction.Disabled,
-                chapterSwipeEndAction = LibraryPreferences.ChapterSwipeAction.Disabled,
-                onLongClick = { toggle(part.url) },
-                onClick = { if (selected.isEmpty()) read(part.url) else toggle(part.url) },
-                onDownloadClick = {
-                    when (it) {
-                        ChapterDownloadAction.DELETE -> delete(part.url)
-                        ChapterDownloadAction.CANCEL -> queue.remove(task)
-                        ChapterDownloadAction.START_NOW -> queue.add(task, true)
-                        else -> queue.add(task)
-                    }
-                },
-                onChapterSwipe = {},
+    val options = remember(book.id) { PrivateOptions() }
+    val parts = remember(book, options.query, options.filters, options.sort, options.reverse) {
+        val filtered = book.manga.chapters.filter {
+            val term = options.query.trim()
+            (it.name.contains(term, true) || it.scanlator.orEmpty().contains(term, true)) && options.accepts(
+                "Downloaded" to (it.url in book.pages),
+                "Unread" to !it.read,
+                "Bookmarked" to it.bookmark,
             )
+        }
+        val ordered = when (options.sort) {
+            1 -> filtered.sortedBy { it.sourceOrder }
+            2 -> filtered.sortedBy { it.dateUpload }
+            3 -> filtered.sortedBy { it.dateFetch }
+            4 -> filtered.sortedBy { it.name.lowercase() }
+            else -> filtered.sortedBy { it.chapterNumber }
+        }
+        if (options.reverse) ordered.asReversed() else ordered
+    }
+    var deleting by remember { mutableStateOf(emptySet<String>()) }
+    if (deleting.isNotEmpty()) {
+        PrivatePrompt(
+            "Delete downloads?",
+            "Remove ${deleting.size} downloads?",
+            "Delete",
+            { deleting = emptySet() },
+        ) {
+            change(deleting, "Delete")
+            deleting = emptySet()
+            selected = emptySet()
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        if (selected.isNotEmpty()) {
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                TextButton(onClick = { selected = emptySet() }) { Text("Cancel (${selected.size})") }
+                for (action in listOf("Read", "Unread", "Bookmark", "Unbookmark", "Download", "Delete")) {
+                    TextButton(onClick = {
+                        when (action) {
+                            "Download" -> selected.forEach {
+                                if (it !in book.pages) queue.add(PrivateTask(book.id, it))
+                            }
+                            "Delete" -> deleting = selected.intersect(book.pages.keys)
+                            else -> change(selected, action)
+                        }
+                        selected = emptySet()
+                    }) { Text(if (action == "Delete") "Delete downloads" else action) }
+                }
+            }
+        }
+        PrivateControls(options, parts.size, true) { selected = parts.mapTo(mutableSetOf()) { it.url } }
+        LazyColumn(Modifier.weight(1f)) {
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PrivateCover(library, book, Modifier.width(110.dp))
+                    Column {
+                        Text(book.manga.title, style = MaterialTheme.typography.titleLarge)
+                        book.manga.author?.let { Text(it) }
+                        Text("${book.manga.chapters.size} chapters", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+            items(parts, key = { it.url }) { part ->
+                val task = PrivateTask(book.id, part.url)
+                val readProgress = part.lastPageRead.takeIf { !part.read && it > 0 }?.let { "Page ${it + 1}" }
+                MangaChapterListItem(
+                    title = part.name,
+                    date = part.dateUpload.takeIf { it > 0 }?.let {
+                        java.text.DateFormat.getDateInstance().format(java.util.Date(it))
+                    },
+                    readProgress = readProgress,
+                    scanlator = part.scanlator,
+                    read = part.read,
+                    bookmark = part.bookmark,
+                    selected = part.url in selected,
+                    downloadIndicatorEnabled = true,
+                    downloadStateProvider = {
+                        when {
+                            part.url in book.pages -> Download.State.DOWNLOADED
+                            task == queue.tasks.firstOrNull() && !queue.paused -> Download.State.DOWNLOADING
+                            task in queue.tasks -> Download.State.QUEUE
+                            task in queue.failed -> Download.State.ERROR
+                            else -> Download.State.NOT_DOWNLOADED
+                        }
+                    },
+                    downloadProgressProvider = { if (task == queue.tasks.firstOrNull()) queue.progress else 0 },
+                    chapterSwipeStartAction = LibraryPreferences.ChapterSwipeAction.Disabled,
+                    chapterSwipeEndAction = LibraryPreferences.ChapterSwipeAction.Disabled,
+                    onLongClick = { toggle(part.url) },
+                    onClick = { if (selected.isEmpty()) read(part.url) else toggle(part.url) },
+                    onDownloadClick = {
+                        when (it) {
+                            ChapterDownloadAction.DELETE -> deleting = setOf(part.url)
+                            ChapterDownloadAction.CANCEL -> queue.remove(task)
+                            ChapterDownloadAction.START_NOW -> queue.add(task, true)
+                            else -> queue.add(task)
+                        }
+                    },
+                    onChapterSwipe = {},
+                )
+            }
         }
     }
 }
