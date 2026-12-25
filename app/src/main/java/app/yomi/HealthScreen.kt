@@ -54,8 +54,11 @@ import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceScreen
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import mihon.app.di.appGraph
+import tachiyomi.presentation.core.util.collectAsState
 
 @Composable private fun color(status: Status) = when (status) {
     Status.PASS -> Color(0xFF31B675)
@@ -84,11 +87,14 @@ internal fun Dot(status: Status) {
 @Composable internal fun HealthBadge(ext: Extension.Installed) {
     val store = HealthStore.get(LocalContext.current)
     val locks by store.locked.collectAsState()
-    val batch by store.batch.collectAsState()
+    val running by remember(store, ext.pkgName) {
+        val id = ext.pkgName
+        store.batch.map { it.running[id]?.status }.distinctUntilChanged()
+    }.collectAsState(initial = store.batch.value.running[ext.pkgName]?.status)
     val rev by store.revision.collectAsState()
     val check = remember(ext.pkgName, ext.versionCode, ext.signatures, rev) { store.read(ext) }
     val locked = ext.pkgName in locks
-    if (!locked) Dot(batch.running[ext.pkgName]?.status ?: check.status)
+    if (!locked) Dot(running ?: check.status)
     LockButton(ext.pkgName, locked)
 }
 
@@ -113,7 +119,7 @@ private enum class Filter(val label: String) {
     fun includes(e: Entry): Boolean = when (this) {
         ALL -> true
         LOCKED -> e.locked
-        NEW -> !e.locked && e.check.status in setOf(Status.WAITING, Status.SKIP)
+        NEW -> !e.locked && (e.check.status == Status.WAITING || e.check.status == Status.SKIP)
         PASS -> e.check.status == Status.PASS
         FAIL -> e.check.status == Status.FAIL
         CF -> e.check.status == Status.CLOUDFLARE
@@ -131,7 +137,15 @@ private enum class Filter(val label: String) {
     val installed = remember(loaded, missing) {
         (loaded + missing).associateBy { it.pkgName }.values.sortedBy { it.name.lowercase() }
     }
-    val base = remember(installed, rev, locks) {
+    val prefs = context.appGraph.sourcePreferences
+    val enabled by prefs.enabledLanguages.collectAsState()
+    val disabled by prefs.disabledSources.collectAsState()
+    val inactive = remember(installed, enabled, disabled) {
+        installed.filterIsInstance<Extension.Loaded>()
+            .filterNot { ext -> ext.sources.any { it.lang in enabled && it.id.toString() !in disabled } }
+            .mapTo(hashSetOf()) { it.pkgName }
+    }
+    val base = remember(installed, inactive, rev, locks) {
         installed.map { ext ->
             val saved = when {
                 ext is Extension.NotLoaded -> Check(
@@ -142,7 +156,7 @@ private enum class Filter(val label: String) {
                         "Not loaded"
                     },
                 )
-                ext is Extension.Loaded && context.active(ext).isEmpty() -> Check(Status.SKIP, "No active sources")
+                ext.pkgName in inactive -> Check(Status.SKIP, "No active sources")
                 else -> store.read(ext)
             }
             Entry(ext.pkgName, ext.name, ext, saved, ext.pkgName in locks)
@@ -152,11 +166,13 @@ private enum class Filter(val label: String) {
     return remember(base, b.queue, b.running, b.results, b.busy, b.finished, b.mode) {
         if (b.mode == Mode.INSTALL) return@remember base
         if (b.queue.isEmpty()) return@remember if (b.busy || b.finished) emptyList() else base
+        val pending = Check()
+        val removed = Check(Status.REMOVED)
         b.queue.map { (id, name) ->
             val entry = byId[id]
             val check = b.running[id] ?: when (val status = b.results[id]) {
-                null -> Check()
-                Status.REMOVED -> Check(Status.REMOVED)
+                null -> pending
+                Status.REMOVED -> removed
                 else -> entry?.check?.takeIf { it.status == status } ?: Check(status)
             }
             Entry(id, name, entry?.ext, check, entry?.locked == true)
@@ -174,7 +190,7 @@ internal class HealthScreen : Screen() {
         var filter by remember(b.mode, b.queue) { mutableStateOf(Filter.ALL) }
         var selection by remember { mutableStateOf<String?>(null) }
         var dialog by remember { mutableStateOf("") }
-        val visible = remember(rows, filter) { rows.filter(filter::includes) }
+        val visible = remember(rows, filter) { if (filter == Filter.ALL) rows else rows.filter(filter::includes) }
         Scaffold(topBar = {
             AppBar(
                 title = "Health Checker",

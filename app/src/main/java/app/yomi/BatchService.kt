@@ -196,6 +196,9 @@ class BatchService : Service() {
         selected: Set<String>,
     ) = coroutineScope {
         store.started()
+        val prefs = appGraph.sourcePreferences
+        val languages = prefs.enabledLanguages.get()
+        val disabled = prefs.disabledSources.get()
         val queue = manager.getLoadedExtensions().filter { ext ->
             ext.pkgName !in store.locked.value && when (mode) {
                 Mode.ONE -> ext.pkgName == id
@@ -204,7 +207,7 @@ class BatchService : Service() {
                 Mode.FAILED -> store.read(ext).status == Status.FAIL
                 Mode.CF -> store.read(ext).status == Status.CLOUDFLARE
                 else -> true
-            } && active(ext).isNotEmpty()
+            } && ext.sources.any { it.lang in languages && it.id.toString() !in disabled }
         }.sortedBy { it.name.lowercase() }
         val config = store.settings
         val names = queue.associate { it.pkgName to it.name }
