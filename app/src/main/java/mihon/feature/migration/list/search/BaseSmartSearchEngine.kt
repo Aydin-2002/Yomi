@@ -14,19 +14,24 @@ abstract class BaseSmartSearchEngine<T>(
 ) {
     private val normalizedLevenshtein = NormalizedLevenshtein()
 
-    fun titleScore(first: String, second: String): Double {
-        val left = cleanDeepSearchTitle(first).ifBlank { first.trim().lowercase(Locale.ROOT) }
-        val right = cleanDeepSearchTitle(second).ifBlank { second.trim().lowercase(Locale.ROOT) }
-        if (left.isBlank() || right.isBlank()) return 0.0
-        return normalizedLevenshtein.similarity(left, right)
+    private fun normalizedTitle(title: String) =
+        cleanDeepSearchTitle(title).ifBlank { title.trim().lowercase(Locale.ROOT) }
+
+    fun titleScorer(first: String): (String) -> Double {
+        val left = normalizedTitle(first)
+        return { second ->
+            val right = normalizedTitle(second)
+            if (left.isBlank() || right.isBlank()) 0.0 else normalizedLevenshtein.similarity(left, right)
+        }
     }
+
+    fun titleScore(first: String, second: String): Double = titleScorer(first)(second)
 
     protected abstract fun getTitle(result: T): String
 
     protected suspend fun regularSearch(searchAction: SearchAction<T>, title: String): T? {
-        return baseSearch(searchAction, listOf(title)) {
-            titleScore(title, getTitle(it))
-        }
+        val score = titleScorer(title)
+        return baseSearch(searchAction, listOf(title)) { score(getTitle(it)) }
     }
 
     protected suspend fun deepSearch(searchAction: SearchAction<T>, title: String): T? {
@@ -55,19 +60,21 @@ abstract class BaseSmartSearchEngine<T>(
                     }
 
                     val candidates = searchAction(builtQuery)
-                    candidates
-                        .map {
-                            val distance = if (queries.size > 1 || candidates.size > 1) {
-                                calculateDistance(it)
-                            } else {
-                                1.0
-                            }
-                            SearchEntry(it, distance)
+                    var best: SearchEntry<T>? = null
+                    for (candidate in candidates) {
+                        val distance = if (queries.size > 1 || candidates.size > 1) {
+                            calculateDistance(candidate)
+                        } else {
+                            1.0
                         }
-                        .filter { it.distance >= eligibleThreshold }
+                        if (distance >= eligibleThreshold && (best == null || distance > best.distance)) {
+                            best = SearchEntry(candidate, distance)
+                        }
+                    }
+                    best
                 }
             }
-                .flatMap { it.await() }
+                .mapNotNull { it.await() }
         }
 
         return eligibleManga.maxByOrNull { it.distance }?.entry

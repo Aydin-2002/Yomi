@@ -101,20 +101,21 @@ private suspend fun suggest(book: PrivateBook, sources: List<HttpSource>, plan: 
     val matcher = SmartSourceSearchEngine(null)
     val title = book.manga.title
     val term = (title + " " + plan.words).trim()
+    val rankTitle = matcher.titleScorer(title)
+    val fallback = if (plan.advanced) title.split(" ").take(3).joinToString(" ") else null
     var best: Destination? = null
     var score = 0.65
     for (group in sources.filterNot { it.id == book.manga.source }.chunked(3)) {
         val hits = group.map { host ->
             async {
                 val results = search(host, term).ifEmpty {
-                    if (plan.advanced) search(host, title.split(" ").take(3).joinToString(" ")) else emptyList()
+                    if (fallback != null && fallback != term) search(host, fallback) else emptyList()
                 }
-                results.maxByOrNull { matcher.titleScore(title, it.item.title) }
+                results.asSequence().map { it to rankTitle(it.item.title) }.maxByOrNull { it.second }
             }
         }
         for (request in hits) {
-            val hit = request.await() ?: continue
-            val rank = matcher.titleScore(title, hit.item.title)
+            val (hit, rank) = request.await() ?: continue
             if (rank < 0.65) continue
             if (plan.highest) {
                 val candidate = hit.inspect()
@@ -281,6 +282,7 @@ internal fun PrivateMigration(
 ) {
     val graph = LocalContext.current.appGraph
     val plan = remember { Plan() }
+    val latestById = remember(books) { books.associate { it.id to it.latest() } }
     val choices = remember { mutableStateMapOf<String, Destination>() }
     val statuses = remember { mutableStateMapOf<String, String>() }
     val ignored = remember { mutableStateMapOf<String, Boolean>() }
@@ -407,10 +409,10 @@ internal fun PrivateMigration(
         val shown = books.filter {
             val pick = choices[it.id]
             it.id !in ignored && (!plan.matched || pick != null) &&
-                (!plan.newer || (pick?.latest ?: -1f) > (it.latest() ?: -1f))
+                (!plan.newer || (pick?.latest ?: -1f) > (latestById[it.id] ?: -1f))
         }
         val completed = setOf("Migrated", "Copied")
-        val ready = shown.map { it.id }.filter { it in choices && statuses[it] !in completed }.toSet()
+        val ready = shown.asSequence().map { it.id }.filter { it in choices && statuses[it] !in completed }.toSet()
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = ::back, enabled = !busy) { Text("Back") }
             if (current == null && stage == 2) {
@@ -469,7 +471,7 @@ internal fun PrivateMigration(
                             PrivateCover(library, book, Modifier.fillMaxWidth())
                             Text(book.manga.title, maxLines = 2)
                             Text(host)
-                            Text("Latest: ${book.latest().label()}")
+                            Text("Latest: ${latestById[id].label()}")
                         }
                         Text(" → ")
                         Column(Modifier.weight(1f)) {
