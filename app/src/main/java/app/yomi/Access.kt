@@ -159,6 +159,7 @@ internal object Access {
             }
         }
         val dialog = ComponentDialog(activity, android.R.style.Theme_Material_NoActionBar)
+        if (unlock) dialog.window?.setWindowAnimations(0)
         dialog.setCancelable(!unlock)
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val observer = object : DefaultLifecycleObserver {
@@ -186,9 +187,8 @@ internal object Access {
             done()
         }
         var verified = current == null
-        suspend fun checkInput(input: String): String? {
-            if (SystemClock.elapsedRealtime() < waitUntil) return "Please wait a moment."
-            val ok = withContext(Dispatchers.Default) { runCatching { verify(activity, key, input) }.getOrNull() }
+        fun checkInput(input: String) = runCatching { verify(activity, key, input) }.getOrNull()
+        fun verificationError(ok: Boolean?): String? {
             if (ok != true) {
                 waitUntil = SystemClock.elapsedRealtime() + 2000L
                 return if (ok == false) "Incorrect ${current?.label}. Try again." else "Verification failed. Try again."
@@ -209,13 +209,25 @@ internal object Access {
                     val started = androidx.lifecycle.Lifecycle.State.STARTED
                     if (unlock && canScan(activity) && activity.lifecycle.currentState.isAtLeast(started)) complete()
                 },
-                verifyCurrent = { input -> checkInput(input).also { verified = it == null } },
-                submit = submit@{ old, kind, value ->
-                    if (!verified) checkInput(old)?.let { return@submit it }
+                verifyCurrent = { input ->
                     if (SystemClock.elapsedRealtime() < waitUntil) {
                         "Please wait a moment."
                     } else {
+                        val ok = withContext(Dispatchers.Default) { checkInput(input) }
+                        verificationError(ok).also { verified = it == null }
+                    }
+                },
+                submit = submit@{ old, kind, value ->
+                    if (SystemClock.elapsedRealtime() < waitUntil) {
+                        "Please wait a moment."
+                    } else {
+                        val needsCheck = !verified || unlock
+                        var ok: Boolean? = true
                         val update = withContext(Dispatchers.Default) {
+                            if (needsCheck) {
+                                ok = checkInput(old)
+                                if (ok != true) return@withContext null
+                            }
                             runCatching {
                                 if (p.getString(key, null) != initial) return@runCatching null
                                 val edit = p.edit()
@@ -257,14 +269,19 @@ internal object Access {
                                 edit
                             }.getOrNull()
                         }
+                        verificationError(ok)?.let { return@submit it }
+                        if (SystemClock.elapsedRealtime() < waitUntil) return@submit "Please wait a moment."
                         if (!dialog.isShowing || activity.isFinishing || activity.isDestroyed) {
                             null
                         } else if (update != null && (action != LockAction.DEVICE || DeviceLock.supported(activity))) {
                             // Keep the old gate until the new one is active. Never commit a dismissed dialog.
-                            val device = activity.appGraph.securityPreferences.useAuthenticator
-                            if (action == LockAction.DEVICE) device.set(true)
+                            if (action == LockAction.DEVICE) {
+                                activity.appGraph.securityPreferences.useAuthenticator.set(true)
+                            }
                             update.apply()
-                            if (action == LockAction.SET || action == LockAction.DISABLE) device.set(false)
+                            if (action == LockAction.SET || action == LockAction.DISABLE) {
+                                activity.appGraph.securityPreferences.useAuthenticator.set(false)
+                            }
                             complete()
                             null
                         } else {
