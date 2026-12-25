@@ -88,12 +88,11 @@ class ExtensionManager(
     // with different keys offer different apks, each installable, so each keeps its own.
     val availableExtensionsFlow = catalog
         .map { snapshot ->
+            val order = compareBy<Extension.Available> { it.versionCode }.thenBy { it.libVersion }
             snapshot.listings
-                .groupBy { it.pkgName to it.store.signingKey }
-                .values
-                .map { listings ->
-                    listings.maxWith(compareBy<Extension.Available> { it.versionCode }.thenBy { it.libVersion })
-                }
+                .groupingBy { it.pkgName to it.store.signingKey }
+                .reduce { _, best, item -> if (order.compare(best, item) < 0) item else best }
+                .values.toList()
         }
         .stateIn(scope, SharingStarted.Lazily, emptyList())
 
@@ -154,28 +153,33 @@ class ExtensionManager(
     }
 
     suspend fun getExtensionPackage(sourceId: Long): String? {
-        return getLoadedExtensions().find { extension ->
+        initialized.await()
+        return loadedExtensionMapFlow.value.values.find { extension ->
             extension.sources.any { it.id == sourceId }
         }
             ?.pkgName
     }
 
     fun getExtensionPackageAsFlow(sourceId: Long): Flow<String?> {
-        return loadedExtensionsFlow.map { extensions ->
-            extensions.find { extension ->
+        return loadedExtensionMapFlow.onStart { initialized.await() }.map { extensions ->
+            extensions.values.find { extension ->
                 extension.sources.any { it.id == sourceId }
-            }
-                ?.pkgName
-        }
+            }?.pkgName
+        }.distinctUntilChanged()
     }
 
     private var availableExtensionsSourcesData: Map<Long, StubSource> = emptyMap()
 
     private fun setupAvailableExtensionsSourcesDataMap(extensions: List<Extension.Available>) {
         if (extensions.isEmpty()) return
-        availableExtensionsSourcesData = extensions
-            .flatMap { ext -> ext.sources.map { it.toStubSource() } }
-            .associateBy { it.id }
+        availableExtensionsSourcesData = buildMap {
+            for (extension in extensions) {
+                for (source in extension.sources) {
+                    val stub = source.toStubSource()
+                    put(stub.id, stub)
+                }
+            }
+        }
     }
 
     fun getSourceData(id: Long) = availableExtensionsSourcesData[id]
@@ -431,8 +435,8 @@ class ExtensionManager(
     }
 
     private fun updatePendingUpdatesCount() {
-        val pendingUpdateCount = (loadedExtensionMapFlow.value.values + notLoadedExtensionMapFlow.value.values)
-            .count { it.hasUpdate }
+        val pendingUpdateCount = loadedExtensionMapFlow.value.values.count { it.hasUpdate } +
+            notLoadedExtensionMapFlow.value.values.count { it.hasUpdate }
         preferences.extensionUpdatesCount.set(pendingUpdateCount)
         if (pendingUpdateCount == 0) {
             extensionUpdateNotifier.dismiss()
