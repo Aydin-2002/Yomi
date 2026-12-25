@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -120,10 +121,18 @@ class LibraryViewModel(
         ::DisplayPreferences,
     )
 
-    private val hasActiveFilters = combine(
-        getLibraryItemPreferencesFlow(),
-        getTrackingFiltersFlow(),
-    ) { prefs, trackFilters ->
+    // Share one subscription per input within the library view model, including its subscriber gate.
+    private val inputScope = viewModelScope + subscriberGate + Dispatchers.Default
+    private val categoryUpdates = getCategories.subscribe()
+        .shareIn(inputScope, SharingStarted.Lazily, replay = 1)
+    private val itemSettings = getLibraryItemPreferencesFlow()
+        .distinctUntilChanged()
+        .shareIn(inputScope, SharingStarted.Lazily, replay = 1)
+    private val trackerFilters = getTrackingFiltersFlow()
+        .distinctUntilChanged()
+        .shareIn(inputScope, SharingStarted.Lazily, replay = 1)
+
+    private val hasActiveFilters = combine(itemSettings, trackerFilters) { prefs, trackFilters ->
         listOf(
             prefs.filterDownloaded,
             prefs.filterUnread,
@@ -139,7 +148,7 @@ class LibraryViewModel(
 
     // Tracks are only used by tracker filters and the tracker score sort, and loading every track is slow on
     // large libraries
-    private val tracks = combine(getCategories.subscribe(), getTrackingFiltersFlow()) { categories, trackingFilters ->
+    private val tracks = combine(categoryUpdates, trackerFilters) { categories, trackingFilters ->
         trackingFilters.values.any { it != TriState.DISABLED } ||
             categories.any { it.sort.type == LibrarySort.Type.TrackerMean }
     }
@@ -150,10 +159,10 @@ class LibraryViewModel(
     // first query result
     private val library = combine(
         searchQuery.debounce { if (it.isNullOrEmpty()) 0L else 250L },
-        getCategories.subscribe(),
+        categoryUpdates,
         getFavoritesFlow(),
-        combine(tracks, getTrackingFiltersFlow(), ::Pair),
-        getLibraryItemPreferencesFlow(),
+        combine(tracks, trackerFilters, ::Pair),
+        itemSettings,
     ) { searchQuery, categories, favorites, (tracksMap, trackingFilters), itemPreferences ->
         val showSystemCategory = favorites.any { it.libraryManga.categories.contains(0) }
         val filteredFavorites = favorites
@@ -239,6 +248,13 @@ class LibraryViewModel(
         val excludedTracks = trackingFilter.mapNotNull { if (it.value == TriState.ENABLED_NOT) it.key else null }
         val includedTracks = trackingFilter.mapNotNull { if (it.value == TriState.ENABLED_IS) it.key else null }
         val trackFiltersIsIgnored = includedTracks.isEmpty() && excludedTracks.isEmpty()
+        if (trackFiltersIsIgnored && filterDownloaded == TriState.DISABLED &&
+            filterUnread == TriState.DISABLED && filterStarted == TriState.DISABLED &&
+            filterBookmarked == TriState.DISABLED && filterCompleted == TriState.DISABLED &&
+            (!skipOutsideReleasePeriod || filterIntervalCustom == TriState.DISABLED)
+        ) {
+            return this
+        }
 
         val filterFnDownloaded: (LibraryItem) -> Boolean = {
             applyFilter(filterDownloaded) { it.isLocal || it.downloadCount > 0 }
@@ -420,7 +436,11 @@ class LibraryViewModel(
     private fun getFavoritesFlow(): Flow<List<LibraryItem>> {
         return combine(
             getLibraryManga.subscribe(),
-            getLibraryItemPreferencesFlow(),
+            // Changes to filtering alone do not invalidate download counts or source labels.
+            itemSettings.distinctUntilChanged { old, new ->
+                old.downloadBadge == new.downloadBadge && old.unreadBadge == new.unreadBadge &&
+                    old.localBadge == new.localBadge && old.languageBadge == new.languageBadge
+            },
             downloadCache.changes.pausedWhileUnsubscribed(),
             librarySources(sourceManager.sources) { stubSources.subscribeAll().first() },
         ) { libraryManga, preferences, _, labels ->
