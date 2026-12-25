@@ -3,7 +3,6 @@ package eu.kanade.tachiyomi.ui.library
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.util.fastAny
 import androidx.compose.ui.util.fastFilter
-import androidx.compose.ui.util.fastMap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.zacsweers.metro.AppScope
@@ -628,18 +627,21 @@ class LibraryViewModel(
         }
     }
 
-    fun getDisplayMode(): PreferenceMutableState<LibraryDisplayMode> {
-        return libraryPreferences.displayMode.asState(viewModelScope)
-    }
+    // asState starts a collector in viewModelScope. Reuse it across page changes and recompositions.
+    private val displayModeState by lazy { libraryPreferences.displayMode.asState(viewModelScope) }
+    private val portraitColumnState by lazy { libraryPreferences.portraitColumns.asState(viewModelScope) }
+    private val landscapeColumnState by lazy { libraryPreferences.landscapeColumns.asState(viewModelScope) }
+
+    fun getDisplayMode(): PreferenceMutableState<LibraryDisplayMode> = displayModeState
 
     fun getColumnsForOrientation(isLandscape: Boolean): PreferenceMutableState<Int> {
-        return (if (isLandscape) libraryPreferences.landscapeColumns else libraryPreferences.portraitColumns)
-            .asState(viewModelScope)
+        return if (isLandscape) landscapeColumnState else portraitColumnState
     }
 
     fun getRandomLibraryItemForCurrentCategory(): LibraryItem? {
         val state = state.value
-        return state.getItemsForCategoryId(state.activeCategory?.id).randomOrNull()
+        val id = state.itemIdsFor(state.activeCategory).randomOrNull() ?: return null
+        return state.libraryData.favoritesById[id]
     }
 
     fun showSettingsDialog() {
@@ -683,7 +685,7 @@ class LibraryViewModel(
         val state = state.value
         selection.update { selection ->
             val newSelection = selection.mutate { list ->
-                val items = state.getItemsForCategoryId(category.id).fastMap { it.id }
+                val items = state.itemIdsFor(category)
                 val lastMangaIndex = lastSelection
                     ?.takeIf { it.categoryId == category.id && it.mangaId in list }
                     ?.let { items.indexOf(it.mangaId) }
@@ -710,7 +712,7 @@ class LibraryViewModel(
         val state = state.value
         selection.update { selection ->
             selection.mutate { list ->
-                state.getItemsForCategoryId(state.activeCategory?.id).map { it.id }.let(list::addAll)
+                list.addAll(state.itemIdsFor(state.activeCategory))
             }
         }
     }
@@ -720,10 +722,9 @@ class LibraryViewModel(
         val state = state.value
         selection.update { selection ->
             selection.mutate { list ->
-                val itemIds = state.getItemsForCategoryId(state.activeCategory?.id).fastMap { it.id }
-                val (toRemove, toAdd) = itemIds.partition { it in list }
-                list.removeAll(toRemove)
-                list.addAll(toAdd)
+                for (id in state.itemIdsFor(state.activeCategory)) {
+                    if (!list.remove(id)) list.add(id)
+                }
             }
         }
     }
@@ -847,8 +848,16 @@ class LibraryViewModel(
             return getItemsForCategory(category)
         }
 
+        internal fun itemIdsFor(category: Category?): List<Long> {
+            if (category == null) return emptyList()
+            groupedFavorites[category]?.let { return it }
+            // A gesture may still refer to the category before a sort or name change.
+            val current = displayedCategories.find { it.id == category.id } ?: return emptyList()
+            return groupedFavorites[current].orEmpty()
+        }
+
         fun getItemsForCategory(category: Category): List<LibraryItem> {
-            return groupedFavorites[category].orEmpty().mapNotNull { libraryData.favoritesById[it] }
+            return itemIdsFor(category).mapNotNull { libraryData.favoritesById[it] }
         }
 
         fun getItemCountForCategory(category: Category): Int? {
