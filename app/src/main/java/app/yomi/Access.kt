@@ -148,6 +148,7 @@ internal object Access {
         val key = if (action == LockAction.RECOVERY) RECOVERY else PIN
         val p = prefs(activity)
         val initial = p.getString(key, null)
+        val pinLength = p.getInt("$key.pinLength", 0)
         val current = if (initial != null) {
             LockKind.entries.find { it.name == p.getString("$key.kind", null) } ?: LockKind.PASSWORD
         } else {
@@ -174,7 +175,7 @@ internal object Access {
             if (action != LockAction.RECOVERY) {
                 authenticated = enabled(activity)
                 if (authenticated) activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                revision.intValue++
+                if (!unlock) revision.intValue++
             } else {
                 android.widget.Toast.makeText(
                     activity,
@@ -203,7 +204,7 @@ internal object Access {
                 action = action,
                 existing = current,
                 activity = activity,
-                pinLength = p.getInt("$key.pinLength", 0),
+                pinLength = pinLength,
                 cancel = { if (unlock) activity.finishAffinity() else dialog.dismiss() },
                 scanSuccess = {
                     val started = androidx.lifecycle.Lifecycle.State.STARTED
@@ -222,6 +223,8 @@ internal object Access {
                         "Please wait a moment."
                     } else {
                         val needsCheck = !verified || unlock
+                        val saveLength = unlock && current == LockKind.PIN && pinLength != old.length
+                        val recordWindow = unlock && fingerprint(activity)
                         var ok: Boolean? = true
                         val update = withContext(Dispatchers.Default) {
                             if (needsCheck) {
@@ -233,9 +236,11 @@ internal object Access {
                                 val edit = p.edit()
                                 when (action) {
                                     LockAction.UNLOCK -> {
-                                        if (current == LockKind.PIN) edit.putInt("$key.pinLength", old.length)
-                                        edit.putLong("verified", SystemClock.elapsedRealtime())
-                                        edit.putInt("boot", boot(activity))
+                                        if (saveLength) edit.putInt("$key.pinLength", old.length)
+                                        if (recordWindow) {
+                                            edit.putLong("verified", SystemClock.elapsedRealtime())
+                                            edit.putInt("boot", boot(activity))
+                                        }
                                     }
                                     LockAction.DISABLE, LockAction.DEVICE -> {
                                         edit.remove(PIN).remove("$PIN.salt").remove("$PIN.kind")
@@ -273,12 +278,14 @@ internal object Access {
                         if (SystemClock.elapsedRealtime() < waitUntil) return@submit "Please wait a moment."
                         if (!dialog.isShowing || activity.isFinishing || activity.isDestroyed) {
                             null
-                        } else if (update != null && (action != LockAction.DEVICE || DeviceLock.supported(activity))) {
+                        } else if (update != null && p.getString(key, null) == initial &&
+                            (action != LockAction.DEVICE || DeviceLock.supported(activity))
+                        ) {
                             // Keep the old gate until the new one is active. Never commit a dismissed dialog.
                             if (action == LockAction.DEVICE) {
                                 activity.appGraph.securityPreferences.useAuthenticator.set(true)
                             }
-                            update.apply()
+                            if (!unlock || recordWindow || saveLength) update.apply()
                             if (action == LockAction.SET || action == LockAction.DISABLE) {
                                 activity.appGraph.securityPreferences.useAuthenticator.set(false)
                             }
