@@ -360,14 +360,10 @@ class Downloader(
         val chaptersToQueue = withContext(Dispatchers.IO) {
             val downloadedChapterIds = provider.findDownloadedChapterIds(chapters, manga, source)
             val queuedChapterIds = queueState.value.mapTo(HashSet()) { it.chapter.id }
-            chapters
-                // Filter out those already downloaded.
-                .filter { it.id !in downloadedChapterIds }
-                .asSequence()
-                // Add chapters to queue from the start.
+            chapters.asSequence()
+                // Exclude known chapters before sorting the remainder.
+                .filter { it.id !in downloadedChapterIds && it.id !in queuedChapterIds }
                 .sortedByDescending { it.sourceOrder }
-                // Filter out those already enqueued.
-                .filter { it.id !in queuedChapterIds }
                 // Create a download for each one.
                 .map { Download(source, manga, it) }
                 .toList()
@@ -378,16 +374,7 @@ class Downloader(
 
             // Start downloader if needed
             if (autoStart && wasEmpty) {
-                val queuedDownloads = queueState.value.count { it.source !is UnmeteredSource }
-                val maxDownloadsFromSource = queueState.value
-                    .groupBy { it.source }
-                    .filterKeys { it !is UnmeteredSource }
-                    .maxOfOrNull { it.value.size }
-                    ?: 0
-                if (
-                    queuedDownloads > DOWNLOADS_QUEUED_WARNING_THRESHOLD ||
-                    maxDownloadsFromSource > CHAPTERS_PER_SOURCE_QUEUE_WARNING_THRESHOLD
-                ) {
+                if (queueNeedsWarning(queueState.value)) {
                     notifier.onWarning(
                         context.stringResource(
                             MR.strings.download_queue_size_warning,
@@ -773,21 +760,37 @@ class Downloader(
         }
     }
 
+    private fun queueNeedsWarning(queue: List<Download>): Boolean {
+        var total = 0
+        val counts = mutableMapOf<HttpSource, Int>()
+        for (download in queue) {
+            val source = download.source
+            if (source is UnmeteredSource) continue
+            val count = (counts[source] ?: 0) + 1
+            if (++total > DOWNLOADS_QUEUED_WARNING_THRESHOLD || count > CHAPTERS_PER_SOURCE_QUEUE_WARNING_THRESHOLD) {
+                return true
+            }
+            counts[source] = count
+        }
+        return false
+    }
+
     private inline fun removeFromQueueIf(predicate: (Download) -> Boolean) {
         _queueState.update { queue ->
-            val downloads = queue.filter { predicate(it) }
+            val (downloads, retained) = queue.partition { predicate(it) }
+            if (downloads.isEmpty()) return@update queue
             store.removeAll(downloads)
             downloads.forEach { download ->
                 if (download.status == Download.State.DOWNLOADING || download.status == Download.State.QUEUE) {
                     download.status = Download.State.NOT_DOWNLOADED
                 }
             }
-            queue - downloads
+            retained
         }
     }
 
     private fun removeFromQueue(chapters: List<Chapter>) {
-        val chapterIds = chapters.map { it.id }
+        val chapterIds = chapters.mapTo(HashSet()) { it.id }
         removeFromQueueIf { it.chapter.id in chapterIds }
     }
 

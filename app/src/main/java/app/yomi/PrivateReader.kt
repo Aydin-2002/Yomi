@@ -1,4 +1,3 @@
-11:18:32.008 [main] INFO com.pinterest.ktlint.cli.internal.KtlintCommandLine -- Enable default patterns [**/*.kt, **/*.kts]
 package app.yomi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable

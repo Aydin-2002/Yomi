@@ -1,4 +1,3 @@
-11:20:07.191 [main] INFO com.pinterest.ktlint.cli.internal.KtlintCommandLine -- Enable default patterns [**/*.kt, **/*.kts]
 package app.yomi
 
 import androidx.activity.compose.BackHandler

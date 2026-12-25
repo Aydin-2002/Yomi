@@ -1,4 +1,3 @@
-11:20:00.883 [main] INFO com.pinterest.ktlint.cli.internal.KtlintCommandLine -- Enable default patterns [**/*.kt, **/*.kts]
 package app.yomi
 
 import android.content.Context

@@ -1,4 +1,3 @@
-11:20:04.498 [main] INFO com.pinterest.ktlint.cli.internal.KtlintCommandLine -- Enable default patterns [**/*.kt, **/*.kts]
 package app.yomi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
