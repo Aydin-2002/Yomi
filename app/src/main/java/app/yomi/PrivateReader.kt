@@ -1,3 +1,4 @@
+11:18:32.008 [main] INFO com.pinterest.ktlint.cli.internal.KtlintCommandLine -- Enable default patterns [**/*.kt, **/*.kts]
 package app.yomi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -105,7 +106,7 @@ internal fun PrivateReader(
     val landscape by prefs.landscapeZoom.collectAsState()
     val theme by prefs.readerTheme.collectAsState()
     val ordered = remember(book.id) { book.manga.chapters.sortedBy { it.chapterNumber } }
-    val position = ordered.indexOfFirst { it.url == url }
+    val position = remember(ordered, url) { ordered.indexOfFirst { it.url == url } }
     val strip = mode == ReadingMode.WEBTOON || mode == ReadingMode.CONTINUOUS_VERTICAL
     val crop by (if (strip) prefs.cropBordersWebtoon else prefs.cropBorders).collectAsState()
     val config = ReaderPageImageView.Config(
@@ -194,6 +195,12 @@ internal fun PrivateReader(
         }
     }
     val count = slices.size
+    val pageKey: (Int) -> Int = remember(slices) {
+        { index: Int ->
+            val (page, secondHalf) = slices[index]
+            page * 2 + if (secondHalf) 1 else 0
+        }
+    }
     val background = when (theme) {
         0 -> Color.White
         2 -> Color.DarkGray
@@ -283,15 +290,17 @@ internal fun PrivateReader(
                             val data = Buffer().write(bytes)
                             if ((split || rotate) && ImageUtil.isWideImage(data)) {
                                 if (rotate) {
-                                    ImageUtil.rotateImage(data, if (flip) -90f else 90f).readByteArray()
+                                    Buffer().apply {
+                                        writeAll(ImageUtil.rotateImage(data, if (flip) -90f else 90f))
+                                    }
                                 } else {
                                     withContext(Dispatchers.Main) { wide = wide + index }
                                     val right = (mode != ReadingMode.LEFT_TO_RIGHT) xor pair.second xor reverse
                                     val side = if (right) ImageUtil.Side.RIGHT else ImageUtil.Side.LEFT
-                                    ImageUtil.splitInHalf(data, side).readByteArray()
+                                    Buffer().apply { writeAll(ImageUtil.splitInHalf(data, side)) }
                                 }
                             } else {
-                                bytes
+                                data
                             }
                         },
                         ready = { loaded[pair] = true },
@@ -365,15 +374,15 @@ internal fun PrivateReader(
                         state = list,
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(if (mode == ReadingMode.WEBTOON) 0.dp else 8.dp),
-                    ) { items(count, key = { slices[it].toString() }) { page(it) } }
+                    ) { items(count, key = pageKey) { page(it) } }
                     mode == ReadingMode.VERTICAL -> VerticalPager(
                         state = pager,
-                        key = { slices[it].toString() },
+                        key = pageKey,
                     ) { page(it) }
                     else -> HorizontalPager(
                         state = pager,
                         reverseLayout = mode == ReadingMode.RIGHT_TO_LEFT,
-                        key = { slices[it].toString() },
+                        key = pageKey,
                     ) { page(it) }
                 }
             }
@@ -468,7 +477,7 @@ internal fun PrivateReader(
 private fun PrivatePage(
     strip: Boolean,
     config: ReaderPageImageView.Config,
-    load: suspend () -> ByteArray,
+    load: suspend () -> Buffer,
     ready: () -> Unit,
     toggle: () -> Unit,
 ) {
@@ -479,7 +488,7 @@ private fun PrivatePage(
         var error by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
             try {
-                data = withContext(Dispatchers.IO) { Buffer().write(load()) }
+                data = withContext(Dispatchers.IO) { load() }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
