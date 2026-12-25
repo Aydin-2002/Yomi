@@ -1,3 +1,4 @@
+11:20:07.191 [main] INFO com.pinterest.ktlint.cli.internal.KtlintCommandLine -- Enable default patterns [**/*.kt, **/*.kts]
 package app.yomi
 
 import androidx.activity.compose.BackHandler
@@ -153,8 +154,8 @@ internal fun PrivateDetails(
         value = graph.sourceManager.getOrStub(book.manga.source).name
     }
     val parts = remember(book, options.query, options.filters, options.sort, options.reverse, options.scanlator) {
+        val term = options.query.trim()
         val filtered = book.manga.chapters.filter {
-            val term = options.query.trim()
             (options.scanlator == null || it.scanlator == options.scanlator) &&
                 (it.name.contains(term, true) || it.scanlator.orEmpty().contains(term, true)) && options.accepts(
                     "Downloaded" to (it.url in book.pages),
@@ -194,7 +195,10 @@ internal fun PrivateDetails(
                     TextButton(onClick = { selected = ids - selected }) { Text("Invert") }
                 }
             }
-            PrivateControls(options, true, book.manga.chapters.mapNotNull { it.scanlator }.distinct())
+            val scanlators = remember(book.manga.chapters) {
+                book.manga.chapters.mapNotNull { it.scanlator }.distinct()
+            }
+            PrivateControls(options, true, scanlators)
             LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 84.dp)) {
                 item {
                     Box {
@@ -227,10 +231,11 @@ internal fun PrivateDetails(
                             book.manga.genre.forEach { Text(it, Modifier.padding(8.dp)) }
                         }
                         Text("${parts.size} chapters", style = MaterialTheme.typography.titleMedium)
-                        val numbers = book.manga.chapters.map {
-                            it.chapterNumber.toInt()
-                        }.filter { it > 0 }.distinct().sorted()
-                        val gaps = numbers.zipWithNext { a, b -> b - a - 1 }.sum()
+                        val gaps = remember(book.manga.chapters) {
+                            val numbers = book.manga.chapters.asSequence()
+                                .map { it.chapterNumber.toInt() }.filter { it > 0 }.toSet()
+                            if (numbers.isEmpty()) 0 else numbers.max() - numbers.min() + 1 - numbers.size
+                        }
                         if (gaps > 0) {
                             Text("$gaps missing chapters", color = MaterialTheme.colorScheme.error)
                         }
@@ -310,7 +315,7 @@ internal fun PrivateDetails(
                 }
             }
         }
-        val next = book.resumeChapter()
+        val next = remember(book.manga.chapters) { book.resumeChapter() }
         if (next != null && selected.isEmpty()) {
             ExtendedFloatingActionButton(onClick = {
                 read(next)

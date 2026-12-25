@@ -1,3 +1,4 @@
+11:20:10.240 [main] INFO com.pinterest.ktlint.cli.internal.KtlintCommandLine -- Enable default patterns [**/*.kt, **/*.kts]
 package app.yomi
 
 import android.graphics.BitmapFactory
@@ -226,11 +227,19 @@ internal fun PrivateGrid(
                     tab(if (item.isSystemCategory) "Default" else item.name, category == item.id) { category = item.id }
                 }
             } else {
-                val visible = shelf.books.filterNot { it.archived }
-                val defaults = visible.count { it.groups.isEmpty() }
+                val counts = remember(shelf.books) {
+                    val countsByGroup = mutableMapOf<String?, Int>()
+                    for (book in shelf.books) {
+                        if (book.archived) continue
+                        if (book.groups.isEmpty()) countsByGroup[null] = (countsByGroup[null] ?: 0) + 1
+                        for (group in book.groups) countsByGroup[group] = (countsByGroup[group] ?: 0) + 1
+                    }
+                    countsByGroup
+                }
+                val defaults = counts[null] ?: 0
                 if (defaults > 0) tab("Default ($defaults)", activeGroup == null) { choose(null) }
                 shelf.groups.forEach { item ->
-                    tab("$item (${visible.count { item in it.groups }})", activeGroup == item) { choose(item) }
+                    tab("$item (${counts[item] ?: 0})", activeGroup == item) { choose(item) }
                 }
             }
         }

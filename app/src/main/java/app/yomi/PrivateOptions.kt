@@ -1,3 +1,4 @@
+11:20:04.498 [main] INFO com.pinterest.ktlint.cli.internal.KtlintCommandLine -- Enable default patterns [**/*.kt, **/*.kts]
 package app.yomi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -28,9 +29,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 internal fun PrivateBook.resumeChapter(): String? {
-    val chapters = manga.chapters.sortedBy { it.chapterNumber }
-    return chapters.firstOrNull { !it.read && it.lastPageRead > 0 }?.url
-        ?: chapters.firstOrNull { !it.read }?.url ?: chapters.firstOrNull()?.url
+    val chapters = manga.chapters
+    val unread = chapters.asSequence().filterNot { it.read }
+    return unread.filter { it.lastPageRead > 0 }.minByOrNull { it.chapterNumber }?.url
+        ?: unread.minByOrNull { it.chapterNumber }?.url
+        ?: chapters.minByOrNull { it.chapterNumber }?.url
 }
 
 internal class PrivateOptions {
@@ -68,15 +71,19 @@ internal fun Shelf.visible(group: String?, options: PrivateOptions): List<Privat
         book.belongsTo(group) && (
             manga.title.contains(term, true) || manga.author.orEmpty().contains(term, true) ||
                 manga.artist.orEmpty().contains(term, true) || manga.genre.any { it.contains(term, true) }
-            ) && options.accepts(
-            "Downloaded" to book.pages.isNotEmpty(),
-            "Unread" to manga.chapters.any { !it.read },
-            "Started" to manga.chapters.any { it.read || it.lastPageRead > 0 },
-            "Completed" to (manga.status == 2),
-            "Bookmarked" to manga.chapters.any { it.bookmark },
-            "Tracked" to manga.tracking.isNotEmpty(),
-            "Update failed" to book.failed,
-        )
+            ) && options.filters.all { (key, enabled) ->
+            val matches = when (key) {
+                "Downloaded" -> book.pages.isNotEmpty()
+                "Unread" -> manga.chapters.any { !it.read }
+                "Started" -> manga.chapters.any { it.read || it.lastPageRead > 0 }
+                "Completed" -> manga.status == 2
+                "Bookmarked" -> manga.chapters.any { it.bookmark }
+                "Tracked" -> manga.tracking.isNotEmpty()
+                "Update failed" -> book.failed
+                else -> return@all true
+            }
+            enabled == matches
+        }
     }.sortedBy { it.manga.title.lowercase() }
     val sorted = when (options.sort) {
         1 -> shown.sortedByDescending { it.manga.history.maxOfOrNull { item -> item.lastRead } }

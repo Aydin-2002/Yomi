@@ -1,3 +1,4 @@
+11:20:00.883 [main] INFO com.pinterest.ktlint.cli.internal.KtlintCommandLine -- Enable default patterns [**/*.kt, **/*.kts]
 package app.yomi
 
 import android.content.Context
@@ -188,10 +189,20 @@ class PrivateLibrary(
         android.util.Base64.NO_WRAP,
     )
 
-    private fun identify(entry: UniFile, manga: BackupManga): BackupChapter {
-        val candidates = manga.chapters.filter {
-            entry.name in provider.getValidChapterDirNames(it.name, it.scanlator, it.url)
+    private fun chapterIndex(manga: BackupManga, names: Set<String>): Map<String, List<BackupChapter>> {
+        if (names.isEmpty()) return emptyMap()
+        val index = mutableMapOf<String, MutableList<BackupChapter>>()
+        for (chapter in manga.chapters) {
+            val aliases = provider.getValidChapterDirNames(chapter.name, chapter.scanlator, chapter.url)
+            for (name in aliases.distinct()) {
+                if (name in names) index.getOrPut(name) { mutableListOf() }.add(chapter)
+            }
         }
+        return index
+    }
+
+    private fun identify(entry: UniFile, index: Map<String, List<BackupChapter>>): BackupChapter {
+        val candidates = entry.name?.let { index[it] }.orEmpty()
         val exact = candidates.filter {
             val name = provider.getChapterDirName(it.name, it.scanlator, it.url)
             entry.name == name || entry.name == "$name.cbz"
@@ -226,9 +237,10 @@ class PrivateLibrary(
         val pages = mutableMapOf<String, List<String>>()
         val archives = mutableSetOf<String>()
         val info = mutableMapOf<String, String>()
+        val index = chapterIndex(backup, entries.mapNotNullTo(hashSetOf()) { it.name })
         for (entry in entries) {
             currentCoroutineContext().ensureActive()
-            val chapter = identify(entry, backup)
+            val chapter = identify(entry, index)
             if (chapter.url in pages) throw MoveIssue("Duplicate chapter download. Originals kept.")
             if (entry.isFile) archives.add(chapter.url)
             pages[chapter.url] = importPages(entry) { bytes ->
@@ -298,9 +310,10 @@ class PrivateLibrary(
         val root = provider.findMangaDir(manga.title, source)
         if (root != null) {
             val entries = checkNotNull(root.listFiles())
+            val index = chapterIndex(book.manga, entries.mapNotNullTo(hashSetOf()) { it.name })
             for (entry in entries) {
                 currentCoroutineContext().ensureActive()
-                if (entry.name != ".nomedia") verifyChapter(entry, book, identify(entry, book.manga).url)
+                if (entry.name != ".nomedia") verifyChapter(entry, book, identify(entry, index).url)
             }
             checkIdle(manga)
             for (entry in entries) {
@@ -342,8 +355,9 @@ class PrivateLibrary(
         )
         check(book.pending == null)
         val targetRoot = if (book.pages.isEmpty()) null else provider.getMangaDir(manga.title, source).getOrThrow()
+        val byUrl = if (book.pages.isEmpty()) emptyMap() else manga.chapters.groupBy { it.url }
         for ((url, pages) in book.pages) {
-            val chapter = manga.chapters.single { it.url == url }
+            val chapter = byUrl.getValue(url).single()
             val root = checkNotNull(targetRoot)
             val name = provider.getChapterDirName(chapter.name, chapter.scanlator, chapter.url)
             val original = provider.getValidChapterDirNames(chapter.name, chapter.scanlator, chapter.url)
